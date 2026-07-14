@@ -1,0 +1,32 @@
+# CCS workspace metadata
+.metadata/
+
+# CCS build output directories
+**/Debug/
+**/Release/
+
+# Compiler and linker output files
+*.obj
+*.o
+*.d
+*.out
+*.map
+*.hex
+*.bin
+*.elf
+
+# Temporary and log files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# Operating-system files
+Thumbs.db
+.DS_Store
+# Windows folder configuration
+desktop.ini
+# Personal AI/editor settings
+.codex/
+.theia/

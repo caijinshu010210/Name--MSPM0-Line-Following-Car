@@ -1,0 +1,131 @@
+/*
+ * OLED显示和APP数据发送
+ * 显示内容: 小车模式、传感器状态、转向、电机速度、电压
+ */
+#include "show.h"
+
+/*
+ * OLED显示函数
+ * 显示布局:
+ *   第1行: 小车模式 + 运行模式
+ *   第2行: 8路传感器状态 (从左到右)
+ *   第3行: 转向差值
+ *   第4行: 左电机目标/实际速度
+ *   第5行: 右电机目标/实际速度
+ *   第6行: 电压 + 运行状态
+ */
+void oled_show(void) {
+    uint8_t i;
+    memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
+
+    /* 第1行: 小车模式 + 运行模式 */
+    if (Car_Mode == 3)  OLED_ShowString(0, 0, "Diff");
+
+    if (Run_Mode == 0)       OLED_ShowString(90, 0, "APP");
+    else if (Run_Mode == 1)  OLED_ShowString(90, 0, "IRF");
+
+    /* 第2行: 8路传感器状态 (0=黑线, 1=白底) */
+    for (i = 0; i < 8; i++) {
+        OLED_ShowNumber(i * 16, 10, ir_s[i], 1, 12);
+    }
+
+    /* 第3行: 转向差值 + 基础速度 */
+    OLED_ShowString(0, 20, "VZ");
+    if (turn_diff < 0)  OLED_ShowString(24, 20, "-");
+    else                 OLED_ShowString(24, 20, "+");
+    OLED_ShowNumber(32, 20, myabs((int)(turn_diff)), 4, 12);
+    OLED_ShowString(72, 20, "SP");
+    OLED_ShowNumber(92, 20, (int)base_speed_mm, 3, 12);
+
+    /* 第4行: 左电机目标/实际速度 */
+    OLED_ShowString(0, 30, "L");
+    if ((MotorB.Target_Encoder * 1000) < 0)
+        OLED_ShowString(16, 30, "-"),
+        OLED_ShowNumber(26, 30, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
+    else
+        OLED_ShowString(16, 30, "+"),
+        OLED_ShowNumber(26, 30, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
+
+    if (MotorB.Current_Encoder < 0)  OLED_ShowString(60, 30, "-");
+    else                              OLED_ShowString(60, 30, "+");
+    OLED_ShowNumber(68, 30, myabs((int)(MotorB.Current_Encoder * 1000)), 4, 12);
+    OLED_ShowString(96, 30, "mm/s");
+
+    /* 第5行: 右电机目标/实际速度 */
+    OLED_ShowString(0, 40, "R");
+    if ((MotorA.Target_Encoder * 1000) < 0)
+        OLED_ShowString(16, 40, "-"),
+        OLED_ShowNumber(26, 40, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
+    else
+        OLED_ShowString(16, 40, "+"),
+        OLED_ShowNumber(26, 40, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
+
+    if (MotorA.Current_Encoder < 0)  OLED_ShowString(60, 40, "-");
+    else                              OLED_ShowString(60, 40, "+");
+    OLED_ShowNumber(68, 40, myabs((int)(MotorA.Current_Encoder * 1000)), 4, 12);
+    OLED_ShowString(96, 40, "mm/s");
+
+    /* 第6行: 电压 + 运行状态 */
+    OLED_ShowString(0, 50, "V");
+    OLED_ShowString(30, 50, ".");
+    OLED_ShowString(64, 50, "V");
+    OLED_ShowNumber(19, 50, (int)Voltage, 2, 12);
+    OLED_ShowNumber(39, 50, (u16)(Voltage * 10) % 10, 2, 12);
+    if (Flag_Stop)   OLED_ShowString(95, 50, "OFF");
+    if (!Flag_Stop)  OLED_ShowString(95, 50, "ON ");
+
+    /* 刷新显示 */
+    OLED_Refresh_Gram();
+}
+
+/*
+ * 发送数据到APP (蓝牙串口)
+ * 格式: {A左速度:右速度:电压:0}$ 或 {Bx:y:z}$
+ */
+void APP_Show(void) {
+    static u8 flag;
+    int Encoder_Left_Show, Encoder_Right_Show, Voltage_Show;
+
+    Voltage_Show = (Voltage - 1000) * 2 / 3;
+    if (Voltage_Show < 0) Voltage_Show = 0;
+    if (Voltage_Show > 100) Voltage_Show = 100;
+
+    Encoder_Right_Show = Velocity_Right * 1.1;
+    if (Encoder_Right_Show < 0) Encoder_Right_Show = -Encoder_Right_Show;
+    Encoder_Left_Show = Velocity_Left * 1.1;
+    if (Encoder_Left_Show < 0) Encoder_Left_Show = -Encoder_Left_Show;
+
+    flag = !flag;
+
+    if (PID_Send == 1) {
+        /* 发送PID参数到APP */
+        printf("{C%d:%d:%d:%d:%d:%d:%d:%d:%d:}$",
+            (int)Velocity_KP, (int)Velocity_KI, (int)BaseSpeed,
+            (int)(Turn90Angle), (int)(TurnMaxAngle), (int)(TurnMidAngle),
+            (int)(TurnMinAngle), (int)ForwardLimit, (int)0);
+        PID_Send = 0;
+    } else if (flag == 0) {
+        /* 发送速度和电压数据 */
+        printf("{A%d:%d:%d:%d}$",
+            (int)Encoder_Left_Show, (int)Encoder_Right_Show,
+            (int)Voltage_Show, (int)0);
+    } else {
+        /* 发送姿态角数据 */
+        printf("{B%d:%d:%d}$", (int)0, (int)0, (int)0);
+    }
+}
+
+/*
+ * 虚拟示波器数据发送 (上位机)
+ */
+void DataScope(void) {
+    u8 i;
+    unsigned char Send_Count;
+    DataScope_Get_Channel_Data(0, 1);   // 通道1
+    DataScope_Get_Channel_Data(0, 2);   // 通道2
+    DataScope_Get_Channel_Data(0, 3);   // 通道3
+    Send_Count = DataScope_Data_Generate(3);
+    for (i = 0; i < Send_Count; i++) {
+        // uart0_send_char(DataScope_OutPut_Buffer[i]);  // 如需发送, 取消注释
+    }
+}
