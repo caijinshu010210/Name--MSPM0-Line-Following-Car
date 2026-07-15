@@ -161,20 +161,20 @@ GPIO10.associatedPins[1].assignedPort      = "PORTA";
 GPIO10.associatedPins[1].assignedPin       = "17";
 GPIO10.associatedPins[1].pin.$assign       = "PA17";
 
-GPIO11.$name                              = "IR_DH4";
-GPIO11.associatedPins[0].$name            = "PIN_17";
-GPIO11.associatedPins[0].direction        = "INPUT";
+GPIO11.$name                              = "GRAY_AD1";
+GPIO11.associatedPins[0].$name            = "PIN_AD1";
+GPIO11.associatedPins[0].direction        = "OUTPUT";
 GPIO11.associatedPins[0].assignedPort     = "PORTA";
 GPIO11.associatedPins[0].assignedPin      = "7";
-GPIO11.associatedPins[0].internalResistor = "PULL_UP";
+GPIO11.associatedPins[0].internalResistor = "NONE";
 GPIO11.associatedPins[0].pin.$assign      = "PA7";
 
-GPIO12.$name                              = "IR_DH3";
-GPIO12.associatedPins[0].$name            = "PIN_16";
-GPIO12.associatedPins[0].direction        = "INPUT";
+GPIO12.$name                              = "GRAY_AD0";
+GPIO12.associatedPins[0].$name            = "PIN_AD0";
+GPIO12.associatedPins[0].direction        = "OUTPUT";
 GPIO12.associatedPins[0].assignedPort     = "PORTB";
 GPIO12.associatedPins[0].assignedPin      = "19";
-GPIO12.associatedPins[0].internalResistor = "PULL_UP";
+GPIO12.associatedPins[0].internalResistor = "NONE";
 GPIO12.associatedPins[0].pin.$assign      = "PB19";
 
 GPIO13.$name                              = "IR_DH2";
@@ -193,16 +193,16 @@ GPIO14.associatedPins[0].assignedPort     = "PORTB";
 GPIO14.associatedPins[0].internalResistor = "PULL_UP";
 GPIO14.associatedPins[0].pin.$assign      = "PB25";
 
-GPIO15.$name                              = "IR_S2";
-GPIO15.associatedPins[0].$name            = "PIN_S2";
-GPIO15.associatedPins[0].direction        = "INPUT";
+GPIO15.$name                              = "GRAY_AD2";
+GPIO15.associatedPins[0].$name            = "PIN_AD2";
+GPIO15.associatedPins[0].direction        = "OUTPUT";
 GPIO15.associatedPins[0].assignedPort     = "PORTB";
 GPIO15.associatedPins[0].assignedPin      = "24";
-GPIO15.associatedPins[0].internalResistor = "PULL_UP";
+GPIO15.associatedPins[0].internalResistor = "NONE";
 GPIO15.associatedPins[0].pin.$assign      = "PB24";
 
-GPIO16.$name                              = "IR_S4";
-GPIO16.associatedPins[0].$name            = "PIN_S4";
+GPIO16.$name                              = "GRAY_OUT";
+GPIO16.associatedPins[0].$name            = "PIN_OUT";
 GPIO16.associatedPins[0].direction        = "INPUT";
 GPIO16.associatedPins[0].assignedPort     = "PORTA";
 GPIO16.associatedPins[0].assignedPin      = "14";

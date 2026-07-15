@@ -30,6 +30,12 @@
  * EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 #include "board.h"
+#include "IR_Grayscale8.h"
+
+/* 灰度独立验证模式: 1=仅验证灰度(跳过主循环), 0=正常运行 */
+#define GRAY8_VERIFY_ONLY 0
+
+volatile uint32_t gray_debug_tick = 0;
 u8 Car_Mode=Diff_Car;
 int Motor_Left,Motor_Right;                 //电机PWM值 对应Motor变量
 u8 PID_Send;            //是否发送PID参数标志位
@@ -57,6 +63,19 @@ int main(void)
     NVIC_EnableIRQ(TIMER_0_INST_INT_IRQN);        // 使能定时器0中断
     NVIC_EnableIRQ(ADC12_VOLTAGE_INST_INT_IRQN);
     OLED_Init();  // 初始化OLED显示屏
+    Gray8_Init();  // 初始化八路灰度CD4051通道选择
+
+#if GRAY8_VERIFY_ONLY
+    /* ===== 灰度独立验证模式 =====
+     * 跳过主循环中所有UART/OLED/电机操作
+     * 仅循环读取灰度, 通过CCS Watch观察 gray_raw[8]
+     * 断点打在 gray_debug_tick++ 这一行
+     */
+    while (1) {
+        Gray8_ReadAll(gray_raw);
+        gray_debug_tick++;
+    }
+#else
     // 主循环
     while (1)
     {
@@ -64,5 +83,9 @@ int main(void)
         BTBufferHandler();    // 蓝牙数据缓冲区处理
         oled_show();         //  OLED显示函数
         APP_Show();          //  APP显示函数
+
+        /* 八路灰度读取 → gray_raw[8] 和 gray_line[8] (CCS Watch可观测) */
+        Gray8_ReadAll(gray_raw);
     }
+#endif /* GRAY8_VERIFY_ONLY */
 }
