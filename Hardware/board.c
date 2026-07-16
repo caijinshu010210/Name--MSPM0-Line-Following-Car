@@ -8,10 +8,29 @@
 volatile unsigned long tick_ms;
 volatile uint32_t start_time;
 
+/*
+ * UART1 输出超时保护
+ * 背景: DL_UART_transmitDataBlocking() 内部有两个无超时死循环
+ *      (等TX FIFO非满 + 等BUSY清零), UART异常时会永久阻塞
+ * 修复: 改用 DL_UART_transmitData() 直写TXDATA, 加有限超时
+ */
+#define UART_TX_TIMEOUT  200000U
+
+static int uart1_putc(int ch)
+{
+    volatile uint32_t timeout = UART_TX_TIMEOUT;
+    /* 等待TX FIFO有空间 (非满) */
+    while (DL_UART_isTXFIFOFull(UART_1_INST)) {
+        if (--timeout == 0) return -1;
+    }
+    /* 直接写入TX数据寄存器, 不等待发送完成 */
+    DL_UART_transmitData(UART_1_INST, (uint8_t)ch);
+    return 0;
+}
+
 /* printf重定向到UART1 */
 int fputc(int ch, FILE *stream) {
-    while (DL_UART_isBusy(UART_1_INST) == true);
-    DL_UART_Main_transmitDataBlocking(UART_1_INST, ch);
+    if (uart1_putc(ch) < 0) return EOF;
     return ch;
 }
 
@@ -19,9 +38,9 @@ int fputs(const char *restrict s, FILE *restrict stream) {
     uint16_t i, len;
     len = strlen(s);
     for (i = 0; i < len; i++) {
-        DL_UART_Main_transmitDataBlocking(UART_1_INST, s[i]);
+        if (uart1_putc(s[i]) < 0) break;
     }
-    return len;
+    return (int)i;
 }
 
 int puts(const char *_ptr) {

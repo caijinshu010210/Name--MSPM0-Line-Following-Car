@@ -53,5 +53,6 @@ int Turn_Off(void);
 int myabs(int a);
 void Get_RC(void);
 void Key(void);
+void TIMER0_PollService(void);
 
 #endif

@@ -6,9 +6,16 @@
  * 更新: 2021-04-29
  */
 #include "control.h"
+#include "IR_Grayscale8.h" /* Gray8_LineTrack */
 
 u8 CCD_count, ELE_count;
 int Sensor_Left, Sensor_Middle, Sensor_Right, Sensor;
+
+/* 输入诊断变量 (CCS Watch可观测) */
+volatile uint32_t timer0_irq_entry_count = 0;  /* CPU进入TIMG0中断函数即+1, 不论IIDX */
+volatile uint32_t timer0_isr_count       = 0;  /* 识别到真实ZERO事件后才+1 */
+volatile uint8_t  key_pa25_raw           = 1;
+volatile uint32_t key_pa25_press_count   = 0;
 
 Encoder OriginalEncoder;                // 编码器原始数据
 Motor_parameter MotorA, MotorB;         // 左右电机参数
@@ -23,16 +30,21 @@ volatile u8 Flag_Stop = 1;                   // 停止标志: 1=停止, 0=运行
  * 功能: 按键扫描、LED闪烁、编码器读取、运动控制、PI计算、PWM输出
  */
 void TIMER_0_INST_IRQHandler(void) {
-    if (DL_TimerA_getPendingInterrupt(TIMER_0_INST)) {
-        if (DL_TIMER_IIDX_ZERO) {
+    timer0_irq_entry_count++;  /* 诊断: CPU进入ISR即+1, 放在任何IIDX判断之前 */
+    switch (DL_TimerG_getPendingInterrupt(TIMER_0_INST)) {
+        case DL_TIMER_IIDX_ZERO:
+            timer0_isr_count++;  /* 诊断: ISR执行计数 */
+
             /* 按键扫描 (边沿检测 + 200ms消抖, 防止机械抖动导致多次翻转) */
             {
                 static u8 key_last = 1;
                 static u16 debounce_cnt = 0;  // 消抖计数器
                 u8 key_now = (DL_GPIO_readPins(KEY_PORT, KEY_key_PIN) & KEY_key_PIN) ? 1 : 0;
+                key_pa25_raw = key_now;  /* 诊断: PA25原始电平 */
                 if (debounce_cnt > 0) debounce_cnt--;  // 消抖倒计时 (每5ms减1)
                 if (key_last == 1 && key_now == 0 && debounce_cnt == 0) {  // 下降沿且消抖期已过
                     Flag_Stop = !Flag_Stop;
+                    key_pa25_press_count++;  /* 诊断: 有效按键计数 */
                     debounce_cnt = 40;  // 40 * 5ms = 200ms消抖期
                 }
                 key_last = key_now;
@@ -47,7 +59,7 @@ void TIMER_0_INST_IRQHandler(void) {
             if (Run_Mode == 0) {
                 Get_RC();               // APP遥控模式
             } else if (Run_Mode == 1) {
-                IRDM_line_inspection(); // 循迹模式
+                Gray8_LineTrack();      // 八路灰度循迹 (替代旧 IRDM_line_inspection)
             }
 
             /* 计算左右电机PI控制PWM */
@@ -60,7 +72,10 @@ void TIMER_0_INST_IRQHandler(void) {
             } else {
                 Set_PWM(0, 0);
             }
-        }
+            break;
+
+        default:
+            break;
     }
 }
 
@@ -220,5 +235,26 @@ void Key(void) {
     } else if (tmp == 2) {
         Run_Mode++;                  // 双击: 切换模式
         Run_Mode %= 2;
+    }
+}
+
+/*
+ * TIMG0 软件轮询服务
+ * 主循环调用, 检查MIS寄存器ZERO事件后直接调用ISR
+ * busy标志防止ISR内部delay_us/OLED路径意外重入
+ */
+static volatile uint8_t timer0_poll_busy = 0U;
+
+void TIMER0_PollService(void)
+{
+    if (timer0_poll_busy != 0U) {
+        return;
+    }
+
+    if ((TIMER_0_INST->CPU_INT.MIS &
+         DL_TIMERG_INTERRUPT_ZERO_EVENT) != 0U) {
+        timer0_poll_busy = 1U;
+        TIMER_0_INST_IRQHandler();
+        timer0_poll_busy = 0U;
     }
 }

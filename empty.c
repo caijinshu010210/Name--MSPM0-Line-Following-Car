@@ -35,7 +35,11 @@
 /* 灰度独立验证模式: 1=仅验证灰度(跳过主循环), 0=正常运行 */
 #define GRAY8_VERIFY_ONLY 0
 
+/* 输入诊断模式: 1=跳过OLED/UART, 仅测试定时器中断+按键+灰度, 0=正常运行 */
+#define INPUT_DIAG_ONLY 0
+
 volatile uint32_t gray_debug_tick = 0;
+volatile uint32_t input_diag_loop_count = 0;
 u8 Car_Mode=Diff_Car;
 int Motor_Left,Motor_Right;                 //电机PWM值 对应Motor变量
 u8 PID_Send;            //是否发送PID参数标志位
@@ -44,48 +48,97 @@ float Velocity_Left,Velocity_Right; //左右轮速度(mm/s)
 u16 test_num,show_cnt;
 float Voltage=0;
 
+/* TIMER0_PollService 声明在 control.h 中 */
+
 int main(void)
 {
     // 系统初始化
-    SYSCFG_DL_init();  // 初始化系统时钟
-    // 清除所有外设中断挂起状态
-    NVIC_ClearPendingIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);    // 清除GPIOA中断
-//    NVIC_ClearPendingIRQ(ENCODERB_INT_IRQN);    // 清除编码器B中断
-    NVIC_ClearPendingIRQ(UART_0_INST_INT_IRQN);  // UART0串口中断
-    NVIC_ClearPendingIRQ(UART_1_INST_INT_IRQN);  // UART1串口中断
-    // 使能各个外设中断
-    NVIC_EnableIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);    // 使能GPIO A中断
-//    NVIC_EnableIRQ(ENCODERB_INT_IRQN);    // 使能编码器B中断
-    NVIC_EnableIRQ(UART_0_INST_INT_IRQN); // 使能UART0中断
-    NVIC_EnableIRQ(UART_1_INST_INT_IRQN); // 使能UART1中断
-    // 使能定时器和ADC外部中断
-    NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);  // 清除定时器0中断挂起
-    NVIC_EnableIRQ(TIMER_0_INST_INT_IRQN);        // 使能定时器0中断
+
+#if INPUT_DIAG_ONLY
+    __disable_irq();   // 关全局中断, 防止SYSCFG_DL_init中途触发未准备好的ISR
+    SYSCFG_DL_init();
+#else
+    SYSCFG_DL_init();
+#endif
+
+    Gray8_Init();  // 初始化八路灰度CD4051通道选择 (必须在__enable_irq之前)
+
+#if INPUT_DIAG_ONLY
+    /* 输入诊断模式: 从始至终只启用 TIMG0 */
+    NVIC_DisableIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
+    NVIC_DisableIRQ(UART_0_INST_INT_IRQN);
+    NVIC_DisableIRQ(UART_1_INST_INT_IRQN);
+    NVIC_DisableIRQ(ADC12_VOLTAGE_INST_INT_IRQN);
+
+    NVIC_ClearPendingIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
+    NVIC_ClearPendingIRQ(UART_0_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(UART_1_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(ADC12_VOLTAGE_INST_INT_IRQN);
+
+    NVIC_DisableIRQ(TIMER_0_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);
+
+    __enable_irq();    // 开全局中断, TIMER_0已就绪, 灰度驱动已初始化
+
+#else
+    /* 正常运行模式: 使能全部外设中断 */
+    NVIC_ClearPendingIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
+    NVIC_ClearPendingIRQ(UART_0_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(UART_1_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);
+
+    NVIC_EnableIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
+    NVIC_EnableIRQ(UART_0_INST_INT_IRQN);
+    NVIC_EnableIRQ(UART_1_INST_INT_IRQN);
+    NVIC_DisableIRQ(TIMER_0_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);
     NVIC_EnableIRQ(ADC12_VOLTAGE_INST_INT_IRQN);
-    OLED_Init();  // 初始化OLED显示屏
-    Gray8_Init();  // 初始化八路灰度CD4051通道选择
+
+#endif
 
 #if GRAY8_VERIFY_ONLY
-    /* ===== 灰度独立验证模式 =====
-     * 跳过主循环中所有UART/OLED/电机操作
-     * 仅循环读取灰度, 通过CCS Watch观察 gray_raw[8]
-     * 断点打在 gray_debug_tick++ 这一行
-     */
+    /* ===== 灰度独立验证模式 ===== */
     while (1) {
         Gray8_ReadAll(gray_raw);
         gray_debug_tick++;
     }
+#elif INPUT_DIAG_ONLY
+    /* ===== 输入诊断模式 =====
+     * 跳过OLED/UART, 隔离测试: 定时器中断 + 按键 + 灰度
+     * 断点: timer0_isr_count++ / input_diag_loop_count++ / key_pa25_press_count++
+     */
+    while (1) {
+        uint8_t buf[8];
+        Gray8_ReadAll(buf);
+        /* 极性: 黑线=1, 白底=0 (与gray_raw相同, 不反相) */
+        uint8_t active = 0;
+        for (uint8_t i = 0; i < 8; i++) {
+            gray_line[i] = buf[i]; /* 极性已确认: gray_raw==gray_line */
+            if (gray_line[i]) active++;
+        }
+        gray_active_count = active;
+
+        /* 轮询TIMG0 MIS寄存器, 软件调用ISR (NVIC已禁用, 不经硬件中断) */
+        if ((TIMER_0_INST->CPU_INT.MIS & DL_TIMERG_INTERRUPT_ZERO_EVENT) != 0U) {
+            TIMER_0_INST_IRQHandler();
+        }
+
+        input_diag_loop_count++;
+    }
 #else
-    // 主循环
+    OLED_Init();  // 初始化OLED显示屏
+    /* ===== 正常主循环 ===== */
     while (1)
     {
+        TIMER0_PollService();
         Voltage = Get_battery_volt();//获取小车当前电压
+        TIMER0_PollService();
         BTBufferHandler();    // 蓝牙数据缓冲区处理
+        TIMER0_PollService();
         oled_show();         //  OLED显示函数
+        TIMER0_PollService();
         APP_Show();          //  APP显示函数
-
-        /* 八路灰度读取 → gray_raw[8] 和 gray_line[8] (CCS Watch可观测) */
-        Gray8_ReadAll(gray_raw);
+        TIMER0_PollService();
     }
-#endif /* GRAY8_VERIFY_ONLY */
+#endif
 }
