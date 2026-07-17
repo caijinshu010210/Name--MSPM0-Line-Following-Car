@@ -17,6 +17,18 @@ volatile uint32_t timer0_isr_count       = 0;  /* 识别到真实ZERO事件后�
 volatile uint8_t  key_pa25_raw           = 1;
 volatile uint32_t key_pa25_press_count   = 0;
 
+/* 电机数据流诊断变量 (CCS Watch可观测, 不参与控制逻辑) */
+volatile float motor_diag_target_left    = 0.0f;  /* 物理左轮目标速度 (mm/s), 来自PI_Left输入Target×1000 */
+volatile float motor_diag_target_right   = 0.0f;  /* 物理右轮目标速度 (mm/s), 来自PI_Right输入Target×1000 */
+volatile float motor_diag_encoder_left   = 0.0f;  /* 物理左轮编码器速度 (m/s), 来自PI_Left输入Encoder */
+volatile float motor_diag_encoder_right  = 0.0f;  /* 物理右轮编码器速度 (m/s), 来自PI_Right输入Encoder */
+volatile float motor_diag_pwm_left       = 0.0f;  /* 物理左轮PWM, Set_PWM第一个参数 */
+volatile float motor_diag_pwm_right      = 0.0f;  /* 物理右轮PWM, Set_PWM第二个参数 */
+volatile int32_t encoder_diag_count_left   = 0;    /* 编码器E2A(左轮)原始累计计数 (有符号) */
+volatile int32_t encoder_diag_count_right  = 0;    /* 编码器E1A(右轮)原始累计计数 (有符号) */
+volatile uint32_t encoder_diag_irq_left    = 0;    /* GROUP1_IRQHandler中E2A中断进入次数 */
+volatile uint32_t encoder_diag_irq_right   = 0;    /* GROUP1_IRQHandler中E1A中断进入次数 */
+
 Encoder OriginalEncoder;                // 编码器原始数据
 Motor_parameter MotorA, MotorB;         // 左右电机参数
 // [2026-07-13] KP 450→400: 降低PI对turn_diff离散跳变的响应强度，测试是否减少直线摆动
@@ -45,6 +57,9 @@ void TIMER_0_INST_IRQHandler(void) {
                 if (key_last == 1 && key_now == 0 && debounce_cnt == 0) {  // 下降沿且消抖期已过
                     Flag_Stop = !Flag_Stop;
                     key_pa25_press_count++;  /* 诊断: 有效按键计数 */
+                    if (!Flag_Stop) {
+                        Gray8_EnterReacquire();  /* 启动时进入REACQUIRE, 清除残留状态 */
+                    }
                     debounce_cnt = 40;  // 40 * 5ms = 200ms消抖期
                 }
                 key_last = key_now;
@@ -52,6 +67,8 @@ void TIMER_0_INST_IRQHandler(void) {
             /* LED闪烁指示 */
             LED_Flash(100);
             /* 读取编码器并计算速度 (E1A接右轮, E2A接左轮, 交换) */
+            encoder_diag_count_left  = (int32_t)Get_Encoder_countB;  /* E2A = 左轮, 清零前记录 */
+            encoder_diag_count_right = (int32_t)Get_Encoder_countA;  /* E1A = 右轮, 清零前记录 */
             Get_Velocity_From_Encoder(-Get_Encoder_countB, -Get_Encoder_countA);
             Get_Encoder_countA = Get_Encoder_countB = 0;
 
@@ -65,6 +82,14 @@ void TIMER_0_INST_IRQHandler(void) {
             /* 计算左右电机PI控制PWM */
             MotorA.Motor_Pwm = Incremental_PI_Left(MotorA.Current_Encoder, MotorA.Target_Encoder);
             MotorB.Motor_Pwm = Incremental_PI_Right(MotorB.Current_Encoder, MotorB.Target_Encoder);
+
+            /* 记录诊断变量 (PI输入和输出, Set_PWM交换前) */
+            motor_diag_target_left  = MotorB.Target_Encoder * 1000.0f;  /* 物理左轮目标 mm/s */
+            motor_diag_target_right = MotorA.Target_Encoder * 1000.0f;  /* 物理右轮目标 mm/s */
+            motor_diag_encoder_left  = MotorB.Current_Encoder; /* 物理左轮编码器 = MotorB */
+            motor_diag_encoder_right = MotorA.Current_Encoder; /* 物理右轮编码器 = MotorA */
+            motor_diag_pwm_left  = MotorB.Motor_Pwm;           /* 物理左轮PWM = MotorB (Set_PWM第一个参数) */
+            motor_diag_pwm_right = MotorA.Motor_Pwm;           /* 物理右轮PWM = MotorA (Set_PWM第二个参数) */
 
             /* 根据停止标志输出PWM (E1A接右轮, E2A接左轮, 交换输出) */
             if (!Flag_Stop) {

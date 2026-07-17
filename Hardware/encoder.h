@@ -8,4 +8,6 @@
 
 extern int Get_Encoder_countA, Get_Encoder_countB;
 
+void ENCODER_PollService(void);
+
 #endif

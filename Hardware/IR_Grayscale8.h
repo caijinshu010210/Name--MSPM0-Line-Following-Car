@@ -7,18 +7,21 @@
  *   AD1 = PA7  (GPIO输出)        ← 通道选择 B
  *   AD2 = PB24 (GPIO输出)        ← 通道选择 C (最高位)
  * 极性 (实测确认):
- *   gray_raw[i] = 1 → 白底
- *   gray_raw[i] = 0 → 黑线
+ *   GPIO高=1 → 黑线, GPIO低=0 → 白底
+ *   gray_raw[i] = gray_line[i] = 1 → 黑线有效
  */
 #ifndef _IR_GRAYSCALE8_H_
 #define _IR_GRAYSCALE8_H_
 
 #include "ti_msp_dl_config.h"
 
-/* 8路原始值: 0=黑线, 1=白底 (GPIO实际读数, 不反相) */
+/* 8路原始值: 1=黑线, 0=白底 (GPIO实际读数) */
 extern uint8_t gray_raw[8];
 /* 8路循迹值: 1=检测到黑线, 0=白底 */
 extern uint8_t gray_line[8];
+
+/* 低速安全测试模式: 1=启用保守循迹参数, 0=使用正常参数 */
+#define GRAY_TRACK_SAFE_TEST 1
 
 /* 调试变量 (CCS Watch可观测) */
 extern volatile int32_t gray_active_count;
@@ -29,8 +32,50 @@ extern volatile float   gray_left_target;
 extern volatile float   gray_right_target;
 extern volatile uint8_t gray_line_lost;
 
+/* 循迹诊断变量
+ * gray_curve_state: 0=STOP 1=REACQUIRE 2=STRAIGHT 3=MEDIUM 4=SHARP 5=LOST 6=ALL_BLACK
+ * gray_curve_subzone: 0=CENTER 1=NEAR_CENTER 2=MEDIUM 3=SHARP
+ * gray_sharp_stage: 0=NOT_SHARP 1=SHARP_ENTRY 2=SHARP_DEEP
+ */
+extern volatile int16_t gray_track_error;
+extern volatile int16_t gray_track_error_x10;
+extern volatile float   gray_track_correction;
+extern volatile float   gray_track_left_cmd;
+extern volatile float   gray_track_right_cmd;
+extern volatile uint8_t gray_track_sensor_mask;
+extern volatile uint8_t gray_curve_state;
+extern volatile uint8_t gray_curve_subzone;
+extern volatile uint8_t gray_track_first_active;
+extern volatile uint8_t gray_track_last_active;
+extern volatile uint8_t gray_track_active_span;
+extern volatile float   gray_dynamic_base_speed;
+extern volatile float   gray_correction_gain_scale;
+extern volatile uint8_t gray_edge_sensor_active;
+
+/* 重捕获诊断变量 */
+extern volatile uint8_t gray_reacquire_cycles;
+extern volatile uint8_t gray_target_curve_state;
+
+/* 斜坡限制诊断变量 */
+extern volatile float   gray_raw_left_cmd;
+extern volatile float   gray_raw_right_cmd;
+extern volatile uint8_t gray_cmd_slew_active;
+
+/* 急弯分级诊断变量 */
+extern volatile uint8_t gray_sharp_stage;         /* 0=NOT_SHARP 1=SHARP_ENTRY 2=SHARP_DEEP */
+extern volatile uint8_t gray_edge_persist_cycles;  /* 边缘传感器持续有效周期数 */
+extern volatile uint8_t gray_edge_release_cycles;  /* 边缘传感器持续无效周期数 */
+
+/* 机械误差补偿诊断变量 */
+extern volatile int8_t  gray_turn_direction;        /* -1=左转 0=直行 +1=右转 */
+extern volatile float   gray_turn_gain;             /* 本周期方向增益 */
+extern volatile float   gray_correction_before_trim; /* 补偿前correction */
+extern volatile float   gray_correction_after_trim;  /* 补偿后correction(限幅后) */
+extern volatile uint8_t gray_temp_mech_comp_active;  /* 补偿是否激活 */
+
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
+void Gray8_EnterReacquire(void);
 
 #endif

@@ -96,7 +96,8 @@ static void I2C_WriteByte(uint8_t data) {
         delay_us(2);
     }
     I2C_WaitAck();
-    TIMER0_PollService();  /* 字节+ACK完成, 总线空闲, 服务5ms控制周期 */
+    ENCODER_PollService();  /* 字节+ACK完成, 总线空闲, 服务编码器计数 */
+    TIMER0_PollService();   /* 字节+ACK完成, 总线空闲, 服务5ms控制周期 */
 }
 
 /*==========================================================================
