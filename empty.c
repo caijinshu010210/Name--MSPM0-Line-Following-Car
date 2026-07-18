@@ -81,13 +81,13 @@ int main(void)
     __enable_irq();    // 开全局中断, TIMER_0已就绪, 灰度驱动已初始化
 
 #else
-    /* 正常运行模式: 使能全部外设中断 */
+    /* 正常运行模式: GPIOA编码器保留外设IMASK, 仅使用软件轮询 */
     NVIC_ClearPendingIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
     NVIC_ClearPendingIRQ(UART_0_INST_INT_IRQN);
     NVIC_ClearPendingIRQ(UART_1_INST_INT_IRQN);
     NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);
 
-    NVIC_EnableIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
+    NVIC_DisableIRQ(GPIO_MULTIPLE_GPIOA_INT_IRQN);
     NVIC_EnableIRQ(UART_0_INST_INT_IRQN);
     NVIC_EnableIRQ(UART_1_INST_INT_IRQN);
     NVIC_DisableIRQ(TIMER_0_INST_INT_IRQN);
