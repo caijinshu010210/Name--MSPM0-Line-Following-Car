@@ -37,11 +37,27 @@ float Velocity_KP = 400, Velocity_KI = 400;  // PI控制参数
 volatile int Run_Mode = 1;                   // 运行模式: 0=APP遥控, 1=循迹
 volatile u8 Flag_Stop = 1;                   // 停止标志: 1=停止, 0=运行 (volatile: 中断修改)
 
+/* 增量PI持久状态: 硬停车时统一清零, 防止恢复后沿用停车前残留 */
+static float pi_left_pwm       = 0.0f;
+static float pi_left_last_bias = 0.0f;
+static float pi_right_pwm       = 0.0f;
+static float pi_right_last_bias = 0.0f;
+
+static void Reset_Incremental_PI_State(void)
+{
+    pi_left_pwm        = 0.0f;
+    pi_left_last_bias  = 0.0f;
+    pi_right_pwm       = 0.0f;
+    pi_right_last_bias = 0.0f;
+}
+
 /*
  * 定时器0中断服务函数 (5ms周期, 200Hz)
  * 功能: 按键扫描、LED闪烁、编码器读取、运动控制、PI计算、PWM输出
  */
 void TIMER_0_INST_IRQHandler(void) {
+    uint8_t hard_stop = 0U;
+
     timer0_irq_entry_count++;  /* 诊断: CPU进入ISR即+1, 放在任何IIDX判断之前 */
     switch (DL_TimerG_getPendingInterrupt(TIMER_0_INST)) {
         case DL_TIMER_IIDX_ZERO:
@@ -79,9 +95,20 @@ void TIMER_0_INST_IRQHandler(void) {
                 Gray8_LineTrack();      // 八路灰度循迹 (替代旧 IRDM_line_inspection)
             }
 
-            /* 计算左右电机PI控制PWM */
-            MotorA.Motor_Pwm = Incremental_PI_Left(MotorA.Current_Encoder, MotorA.Target_Encoder);
-            MotorB.Motor_Pwm = Incremental_PI_Right(MotorB.Current_Encoder, MotorB.Target_Encoder);
+            /* 目标生成后判定本周期硬停车: 停止标志或循迹丢线/全黑 */
+            hard_stop = ((Flag_Stop != 0U) ||
+                         ((Run_Mode == 1) && (gray_line_lost != 0U))) ? 1U : 0U;
+
+            if (hard_stop != 0U) {
+                /* 跳过正常PI并清除增量状态, 本周期最终硬输出0 */
+                Reset_Incremental_PI_State();
+                MotorA.Motor_Pwm = 0.0f;
+                MotorB.Motor_Pwm = 0.0f;
+            } else {
+                /* 正常路径保持原有左右PI计算顺序 */
+                MotorA.Motor_Pwm = Incremental_PI_Left(MotorA.Current_Encoder, MotorA.Target_Encoder);
+                MotorB.Motor_Pwm = Incremental_PI_Right(MotorB.Current_Encoder, MotorB.Target_Encoder);
+            }
 
             /* 记录诊断变量 (PI输入和输出, Set_PWM交换前) */
             motor_diag_target_left  = MotorB.Target_Encoder * 1000.0f;  /* 物理左轮目标 mm/s */
@@ -91,11 +118,11 @@ void TIMER_0_INST_IRQHandler(void) {
             motor_diag_pwm_left  = MotorB.Motor_Pwm;           /* 物理左轮PWM = MotorB (Set_PWM第一个参数) */
             motor_diag_pwm_right = MotorA.Motor_Pwm;           /* 物理右轮PWM = MotorA (Set_PWM第二个参数) */
 
-            /* 根据停止标志输出PWM (E1A接右轮, E2A接左轮, 交换输出) */
-            if (!Flag_Stop) {
-                Set_PWM(MotorB.Motor_Pwm, MotorA.Motor_Pwm);
-            } else {
+            /* 硬停车优先; 正常输出保持物理左MotorB、物理右MotorA映射 */
+            if (hard_stop != 0U) {
                 Set_PWM(0, 0);
+            } else {
+                Set_PWM(MotorB.Motor_Pwm, MotorA.Motor_Pwm);
             }
             break;
 
@@ -185,28 +212,28 @@ float PWM_Limit(float IN, float max, float min) {
  * 返回: PWM值
  */
 int Incremental_PI_Left(float Encoder, float Target) {
-    static float Bias, Pwm, Last_bias;
+    float Bias;
     Bias = Target - Encoder;                                // 计算偏差
-    Pwm += Velocity_KP * (Bias - Last_bias) + Velocity_KI * Bias;  // 增量式PI
-    if (Flag_Stop) Pwm = 0;
-    if (Pwm > 7800) Pwm = 7800;
-    if (Pwm < -7800) Pwm = -7800;
-    Last_bias = Bias;                                       // 保存上次偏差
-    return Pwm;
+    pi_left_pwm += Velocity_KP * (Bias - pi_left_last_bias) + Velocity_KI * Bias;  // 增量式PI
+    if (Flag_Stop) pi_left_pwm = 0;
+    if (pi_left_pwm > 7800) pi_left_pwm = 7800;
+    if (pi_left_pwm < -7800) pi_left_pwm = -7800;
+    pi_left_last_bias = Bias;                               // 保存上次偏差
+    return pi_left_pwm;
 }
 
 /*
  * 右电机增量式PI控制器
  */
 int Incremental_PI_Right(float Encoder, float Target) {
-    static float Bias, Pwm, Last_bias;
+    float Bias;
     Bias = Target - Encoder;
-    Pwm += Velocity_KP * (Bias - Last_bias) + Velocity_KI * Bias;
-    if (Flag_Stop) Pwm = 0;
-    if (Pwm > 7800) Pwm = 7800;
-    if (Pwm < -7800) Pwm = -7800;
-    Last_bias = Bias;
-    return Pwm;
+    pi_right_pwm += Velocity_KP * (Bias - pi_right_last_bias) + Velocity_KI * Bias;
+    if (Flag_Stop) pi_right_pwm = 0;
+    if (pi_right_pwm > 7800) pi_right_pwm = 7800;
+    if (pi_right_pwm < -7800) pi_right_pwm = -7800;
+    pi_right_last_bias = Bias;
+    return pi_right_pwm;
 }
 
 /*
