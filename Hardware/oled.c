@@ -7,6 +7,7 @@
 #include "stdlib.h"
 #include "oledfont.h"
 #include "board.h"
+#include "mpu6050.h"
 
 /* 显示缓冲区: 128列 x 8页 = 1024字节 */
 uint8_t OLED_GRAM[128][8];
@@ -98,6 +99,7 @@ static void I2C_WriteByte(uint8_t data) {
     I2C_WaitAck();
     ENCODER_PollService();  /* 字节+ACK完成, 总线空闲, 服务编码器计数 */
     TIMER0_PollService();   /* 字节+ACK完成, 总线空闲, 服务5ms控制周期 */
+    MPU6050_PollService();  /* OLED字节安全边界, MPU独立总线最多读取一次 */
 }
 
 /*==========================================================================

@@ -31,6 +31,7 @@
  */
 #include "board.h"
 #include "IR_Grayscale8.h"
+#include "mpu6050.h"
 
 /* 灰度独立验证模式: 1=仅验证灰度(跳过主循环), 0=正常运行 */
 #define GRAY8_VERIFY_ONLY 0
@@ -127,9 +128,13 @@ int main(void)
     }
 #else
     OLED_Init();  // 初始化OLED显示屏
+    MPU6050_DiagInit();  // PA11/PA10独立软件I2C, 仅用于静态诊断
     /* ===== 正常主循环 ===== */
     while (1)
     {
+        TIMER0_PollService();
+        ENCODER_PollService();
+        MPU6050_PollService();  // 消费TIMG0产生的100Hz采样标志, 最多读取一次
         TIMER0_PollService();
         Voltage = Get_battery_volt();//获取小车当前电压
         TIMER0_PollService();

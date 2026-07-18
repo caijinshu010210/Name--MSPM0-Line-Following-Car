@@ -7,6 +7,7 @@
  */
 #include "control.h"
 #include "IR_Grayscale8.h" /* Gray8_LineTrack */
+#include "mpu6050.h"
 
 u8 CCD_count, ELE_count;
 int Sensor_Left, Sensor_Middle, Sensor_Right, Sensor;
@@ -62,6 +63,7 @@ void TIMER_0_INST_IRQHandler(void) {
     switch (DL_TimerG_getPendingInterrupt(TIMER_0_INST)) {
         case DL_TIMER_IIDX_ZERO:
             timer0_isr_count++;  /* 诊断: ISR执行计数 */
+            MPU6050_Tick5ms();    /* 仅产生100Hz采样到期标志, 不访问I2C */
 
             /* 按键扫描 (边沿检测 + 200ms消抖, 防止机械抖动导致多次翻转) */
             {
