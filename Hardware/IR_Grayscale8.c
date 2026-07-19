@@ -74,6 +74,14 @@ volatile float   gray_correction_before_trim  = 0.0f;
 volatile float   gray_correction_after_trim   = 0.0f;
 volatile uint8_t gray_temp_mech_comp_active   = 0;
 
+volatile uint8_t  gray_corner_diag_candidate       = 0;
+volatile uint8_t  gray_corner_diag_persist_cycles  = 0;
+volatile uint8_t  gray_corner_diag_latched         = 0;
+volatile uint8_t  gray_corner_diag_rearm_cycles    = 0;
+volatile uint32_t gray_corner_diag_event_count     = 0U;
+volatile uint32_t gray_corner_diag_cancel_count    = 0U;
+volatile uint8_t  gray_corner_diag_last_event_mask = 0;
+
 static uint8_t  prev_flag_stop      = 1;
 static uint8_t  curve_downgrade_cnt = 0;
 static float    prev_left_cmd       = 0.0f;
@@ -140,6 +148,9 @@ static float    prev_right_cmd      = 0.0f;
 
 #define EDGE_SENSOR_MASK          0xC3U   /* bit0(S0), bit1(S1), bit6(S6), bit7(S7) */
 
+#define CORNER_DIAG_CONFIRM_CYCLES  2U
+#define CORNER_DIAG_REARM_CYCLES   10U
+
 #define GRAY_CORRECTION_POLARITY  (1.0f)
 
 /* 临时机械误差补偿 (新底盘到位后关闭)
@@ -181,6 +192,58 @@ static void gray_clear_outputs(void)
     prev_right_cmd             = 0.0f;
 }
 
+static uint8_t gray_sat_inc_u8(uint8_t value)
+{
+    return (value < 0xFFU) ? (uint8_t)(value + 1U) : value;
+}
+
+static void gray_corner_diag_update(uint8_t sensor_mask, int32_t active_count)
+{
+    uint8_t candidate = ((((sensor_mask & 0x0FU) == 0x0FU) &&
+                          ((sensor_mask & 0xE0U) == 0U)) ? 1U : 0U);
+    uint8_t normal_narrow = (((active_count >= 1) && (active_count <= 3) &&
+                              ((sensor_mask & 0xC3U) == 0U) &&
+                              ((sensor_mask & 0x18U) != 0U)) ? 1U : 0U);
+
+    gray_corner_diag_candidate = candidate;
+
+    if (gray_corner_diag_latched == 0U) {
+        gray_corner_diag_rearm_cycles = 0U;
+        if (candidate != 0U) {
+            gray_corner_diag_persist_cycles =
+                gray_sat_inc_u8(gray_corner_diag_persist_cycles);
+            if (gray_corner_diag_persist_cycles >= CORNER_DIAG_CONFIRM_CYCLES) {
+                gray_corner_diag_latched = 1U;
+                gray_corner_diag_event_count++;
+                gray_corner_diag_last_event_mask = sensor_mask;
+            }
+        } else {
+            if (gray_corner_diag_persist_cycles == 1U) {
+                gray_corner_diag_cancel_count++;
+            }
+            gray_corner_diag_persist_cycles = 0U;
+        }
+        return;
+    }
+
+    if (candidate != 0U) {
+        gray_corner_diag_persist_cycles =
+            gray_sat_inc_u8(gray_corner_diag_persist_cycles);
+    }
+
+    if (normal_narrow != 0U) {
+        gray_corner_diag_rearm_cycles =
+            gray_sat_inc_u8(gray_corner_diag_rearm_cycles);
+        if (gray_corner_diag_rearm_cycles >= CORNER_DIAG_REARM_CYCLES) {
+            gray_corner_diag_latched = 0U;
+            gray_corner_diag_persist_cycles = 0U;
+            gray_corner_diag_rearm_cycles = 0U;
+        }
+    } else {
+        gray_corner_diag_rearm_cycles = 0U;
+    }
+}
+
 /*==========================================================================
  * CD4051 底层
  *==========================================================================*/
@@ -211,6 +274,13 @@ void Gray8_Init(void)
     prev_flag_stop   = 1;
     prev_left_cmd    = 0.0f;
     prev_right_cmd   = 0.0f;
+    gray_corner_diag_candidate       = 0U;
+    gray_corner_diag_persist_cycles  = 0U;
+    gray_corner_diag_latched         = 0U;
+    gray_corner_diag_rearm_cycles    = 0U;
+    gray_corner_diag_event_count     = 0U;
+    gray_corner_diag_cancel_count    = 0U;
+    gray_corner_diag_last_event_mask = 0U;
 }
 
 void Gray8_EnterReacquire(void)
@@ -346,6 +416,8 @@ void Gray8_LineTrack(void)
     gray_track_first_active = first_active;
     gray_track_last_active  = last_active;
     gray_track_active_span  = (first_active == 0xFF) ? 0 : (uint8_t)(last_active - first_active + 1);
+
+    gray_corner_diag_update(sensor_mask, active_count);
 
     edge_active = ((sensor_mask & EDGE_SENSOR_MASK) != 0U) ? 1U : 0U;
     gray_edge_sensor_active = edge_active;

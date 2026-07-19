@@ -73,6 +73,15 @@ extern volatile float   gray_correction_before_trim; /* 补偿前correction */
 extern volatile float   gray_correction_after_trim;  /* 补偿后correction(限幅后) */
 extern volatile uint8_t gray_temp_mech_comp_active;  /* 补偿是否激活 */
 
+/* 左侧90度直角弯入口被动诊断变量 */
+extern volatile uint8_t  gray_corner_diag_candidate;
+extern volatile uint8_t  gray_corner_diag_persist_cycles;
+extern volatile uint8_t  gray_corner_diag_latched;
+extern volatile uint8_t  gray_corner_diag_rearm_cycles;
+extern volatile uint32_t gray_corner_diag_event_count;
+extern volatile uint32_t gray_corner_diag_cancel_count;
+extern volatile uint8_t  gray_corner_diag_last_event_mask;
+
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
