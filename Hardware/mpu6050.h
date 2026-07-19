@@ -26,6 +26,9 @@ extern volatile uint32_t mpu_diag_read_ok_count;
 extern volatile uint32_t mpu_diag_read_error_count;
 extern volatile uint32_t mpu_diag_sample_due_count;
 extern volatile uint32_t mpu_diag_sample_missed_count;
+extern volatile uint32_t mpu_diag_calibration_reject_count;
+extern volatile float    mpu_diag_calibration_last_mean_dps;
+extern volatile float    mpu_diag_calibration_last_range_dps;
 extern volatile int32_t  mpu_diag_last_error;
 
 void MPU6050_DiagInit(void);

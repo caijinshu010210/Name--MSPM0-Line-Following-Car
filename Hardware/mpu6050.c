@@ -25,6 +25,8 @@
 #define MPU_I2C_HALF_PERIOD_US   5U
 #define MPU_I2C_HIGH_TIMEOUT_US  100U
 #define MPU_CALIBRATION_SAMPLES  200U
+#define MPU_CALIBRATION_MAX_ABS_MEAN_DPS  3.0f
+#define MPU_CALIBRATION_MAX_RANGE_DPS     4.0f
 #define MPU_GYRO_LSB_PER_DPS     65.5f
 #define MPU_SERVICE_DT_S         0.010f
 
@@ -62,10 +64,15 @@ volatile uint32_t mpu_diag_read_ok_count     = 0U;
 volatile uint32_t mpu_diag_read_error_count  = 0U;
 volatile uint32_t mpu_diag_sample_due_count  = 0U;
 volatile uint32_t mpu_diag_sample_missed_count = 0U;
+volatile uint32_t mpu_diag_calibration_reject_count = 0U;
+volatile float    mpu_diag_calibration_last_mean_dps = 0.0f;
+volatile float    mpu_diag_calibration_last_range_dps = 0.0f;
 volatile int32_t  mpu_diag_last_error        = MPU_DIAG_OK;
 
 static uint16_t calibration_count = 0U;
 static float calibration_sum_dps = 0.0f;
+static float calibration_min_dps = 0.0f;
+static float calibration_max_dps = 0.0f;
 static volatile uint8_t mpu_sample_due = 0U;
 static volatile uint8_t mpu_poll_busy = 0U;
 static uint8_t mpu_tick_divider = 0U;
@@ -366,9 +373,14 @@ void MPU6050_DiagInit(void)
     mpu_diag_read_error_count = 0U;
     mpu_diag_sample_due_count = 0U;
     mpu_diag_sample_missed_count = 0U;
+    mpu_diag_calibration_reject_count = 0U;
+    mpu_diag_calibration_last_mean_dps = 0.0f;
+    mpu_diag_calibration_last_range_dps = 0.0f;
     mpu_diag_last_error = MPU_DIAG_OK;
     calibration_count = 0U;
     calibration_sum_dps = 0.0f;
+    calibration_min_dps = 0.0f;
+    calibration_max_dps = 0.0f;
     mpu_sample_due = 0U;
     mpu_poll_busy = 0U;
     mpu_tick_divider = 0U;
@@ -488,13 +500,41 @@ void MPU6050_PollService(void)
     mpu_diag_last_error = MPU_DIAG_OK;
 
     if (mpu_diag_calibrated == 0U) {
+        float abs_mean_dps;
+
         mpu_diag_gyro_z_dps = raw_dps;
+        if (calibration_count == 0U) {
+            calibration_min_dps = raw_dps;
+            calibration_max_dps = raw_dps;
+        } else {
+            if (raw_dps < calibration_min_dps) calibration_min_dps = raw_dps;
+            if (raw_dps > calibration_max_dps) calibration_max_dps = raw_dps;
+        }
         calibration_sum_dps += raw_dps;
         calibration_count++;
         if (calibration_count >= MPU_CALIBRATION_SAMPLES) {
-            mpu_diag_bias_z_dps = calibration_sum_dps / (float)MPU_CALIBRATION_SAMPLES;
+            mpu_diag_calibration_last_mean_dps =
+                calibration_sum_dps / (float)MPU_CALIBRATION_SAMPLES;
+            mpu_diag_calibration_last_range_dps =
+                calibration_max_dps - calibration_min_dps;
+            abs_mean_dps = (mpu_diag_calibration_last_mean_dps >= 0.0f) ?
+                mpu_diag_calibration_last_mean_dps :
+                -mpu_diag_calibration_last_mean_dps;
+
             mpu_diag_yaw_deg = 0.0f;
-            mpu_diag_calibrated = 1U;
+            if ((abs_mean_dps <= MPU_CALIBRATION_MAX_ABS_MEAN_DPS) &&
+                (mpu_diag_calibration_last_range_dps <= MPU_CALIBRATION_MAX_RANGE_DPS)) {
+                mpu_diag_bias_z_dps = mpu_diag_calibration_last_mean_dps;
+                mpu_diag_calibrated = 1U;
+            } else {
+                mpu_diag_calibration_reject_count++;
+                mpu_diag_bias_z_dps = 0.0f;
+                mpu_diag_calibrated = 0U;
+                calibration_count = 0U;
+                calibration_sum_dps = 0.0f;
+                calibration_min_dps = 0.0f;
+                calibration_max_dps = 0.0f;
+            }
         }
         mpu_poll_busy = 0U;
         return;
