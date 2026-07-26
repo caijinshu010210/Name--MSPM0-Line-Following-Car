@@ -117,6 +117,18 @@ extern volatile uint8_t  gray_corner_diag_pre_white_mask;
 extern volatile uint32_t gray_corner_diag_white_capture_count;
 extern volatile uint32_t gray_corner_diag_sequence_timeout_count;
 
+/* 稳定直线巡航诊断 */
+extern volatile uint8_t  gray_straight_cruise_active;
+extern volatile uint8_t  gray_straight_cruise_stable_cycles;
+extern volatile uint32_t gray_straight_cruise_entry_count;
+extern volatile uint32_t gray_straight_cruise_exit_count;
+
+/* MEDIUM退出恢复诊断 */
+extern volatile uint8_t  gray_medium_recovery_active;
+extern volatile uint8_t  gray_medium_recovery_cycles;
+extern volatile uint32_t gray_medium_recovery_entry_count;
+extern volatile uint32_t gray_medium_recovery_cancel_count;
+
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);

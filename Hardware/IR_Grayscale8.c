@@ -112,6 +112,18 @@ volatile uint8_t  gray_corner_diag_pre_white_mask        = 0;
 volatile uint32_t gray_corner_diag_white_capture_count   = 0U;
 volatile uint32_t gray_corner_diag_sequence_timeout_count = 0U;
 
+/* 稳定直线巡航诊断变量 (CCS Watch, 不参与控制) */
+volatile uint8_t  gray_straight_cruise_active = 0U;
+volatile uint8_t  gray_straight_cruise_stable_cycles = 0U;
+volatile uint32_t gray_straight_cruise_entry_count = 0U;
+volatile uint32_t gray_straight_cruise_exit_count = 0U;
+
+/* MEDIUM退出恢复诊断 */
+volatile uint8_t  gray_medium_recovery_active = 0U;
+volatile uint8_t  gray_medium_recovery_cycles = 0U;
+volatile uint32_t gray_medium_recovery_entry_count = 0U;
+volatile uint32_t gray_medium_recovery_cancel_count = 0U;
+
 static uint8_t  prev_flag_stop      = 1;
 static uint8_t  curve_downgrade_cnt = 0;
 static int8_t   corner_candidate_direction = 0;
@@ -140,8 +152,14 @@ static float    prev_right_cmd      = 0.0f;
 
 /* 各子区域速度和增益 */
 #define SPEED_CENTER              203.0f
-#define SPEED_NEAR_CENTER         175.0f
+#define SPEED_NEAR_CENTER         185.0f
 #define SPEED_MEDIUM              90.0f
+
+/* 稳定直线巡航: 仅CENTER持续稳定时提速, 不改变底速 */
+#define STRAIGHT_CRUISE_ENABLE              1
+#define SPEED_STRAIGHT_CRUISE          220.0f
+#define STRAIGHT_CRUISE_CONFIRM_CYCLES     12U
+#define STRAIGHT_CRUISE_MAX_ERROR_X10       5
 #define SPEED_REACQUIRE           70.0f
 
 /* 急弯分级速度 */
@@ -180,6 +198,10 @@ static float    prev_right_cmd      = 0.0f;
 #define SLEW_DOWN_SHARP           10.0f
 #define SLEW_UP_SHARP             4.0f
 
+/* MEDIUM退出恢复: 短暂提高加速斜率, 快速回到NEAR/CENTER速度 */
+#define SLEW_UP_MEDIUM_RECOVERY          6.0f
+#define MEDIUM_RECOVERY_BOOST_CYCLES       4U
+
 #define REACQUIRE_MIN_CYCLES      4
 
 #define EDGE_SENSOR_MASK          0xC3U   /* bit0(S0), bit1(S1), bit6(S6), bit7(S7) */
@@ -194,6 +216,18 @@ static float    prev_right_cmd      = 0.0f;
 #define CORNER_DIAG_REARM_CYCLES   10U
 #define CORNER_DIAG_WHITE_CONFIRM_CYCLES  3U
 #define GRAY_CORNER_DIAG_SEQUENCE_TIMEOUT_CYCLES  2000U
+
+/* CENTER后处理与SLEW历史同步: 置1使下周期SLEW从真实输出起点开始 */
+#define GRAY_CENTER_SLEW_HISTORY_SYNC_ENABLE  0
+
+/* MEDIUM退出同侧NEAR局部限幅: 限制回中阶段纠偏≤12, 减少越线动量 */
+#define GRAY_MEDIUM_EXIT_NEAR_DAMP_ENABLE       1
+#define MEDIUM_EXIT_NEAR_CORRECTION_MAX      12.0f
+
+/* CENTER短时偏航制动: MEDIUM恢复链首次进入CENTER时反向微纠4周期 */
+#define GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE       1
+#define MEDIUM_EXIT_CENTER_BRAKE_CYCLES            4U
+#define MEDIUM_EXIT_CENTER_BRAKE_CORRECTION        6.0f
 
 #define GRAY_CORRECTION_POLARITY  (1.0f)
 
@@ -690,10 +724,24 @@ void Gray8_ReadAll(uint8_t result[8])
  * 斜坡限制: 平滑目标速度变化
  * 所有正常循迹状态最终都经过此函数输出
  *==========================================================================*/
+static uint8_t  med_recovery_active = 0U;
+static uint8_t  med_recovery_remaining = 0U;
+
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+static uint8_t  center_brake_active = 0U;
+static uint8_t  center_brake_cycle = 0U;
+static int8_t   center_brake_side = 0;
+static float    center_brake_entry_common = 0.0f;
+#endif
+
 static void gray_slew_limit(float raw_l, float raw_r, uint8_t is_sharp)
 {
     float slew_down = is_sharp ? SLEW_DOWN_SHARP : SLEW_DOWN_NORMAL;
     float slew_up   = is_sharp ? SLEW_UP_SHARP   : SLEW_UP_NORMAL;
+    /* MEDIUM退出恢复: 临时提高加速斜率, 快速回到NEAR/CENTER速度 */
+    if (med_recovery_active != 0U && is_sharp == 0U) {
+        slew_up = SLEW_UP_MEDIUM_RECOVERY;
+    }
     float diff_l = raw_l - prev_left_cmd;
     float diff_r = raw_r - prev_right_cmd;
     float out_l, out_r;
@@ -998,6 +1046,14 @@ void Gray8_LineTrack(void)
             break;
     }
 
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+    /* CENTER制动: 限制共同速度不高于进入CENTER前的水平 */
+    if (center_brake_active != 0U && subzone == 0U) {
+        if (dyn_base > center_brake_entry_common)
+            dyn_base = center_brake_entry_common;
+    }
+#endif
+
     /* 弯后回中稳定窗口: CENTER限速至NEAR级别, 防刚压线全速冲过中心 */
     if (post_turn_recovery != 0U && corner_state == CORNER_STATE_IDLE) {
         post_turn_recovery_cycles++;
@@ -1015,6 +1071,41 @@ void Gray8_LineTrack(void)
             post_turn_recovery = 0U;
         }
     }
+
+#if STRAIGHT_CRUISE_ENABLE
+    /* 稳定直线巡航: CENTER连续稳定12周期后提速至220mm/s */
+    {
+        static uint8_t cruise_stable = 0U;
+        uint8_t cruise_ok = (subzone == 0U) &&                         /* CENTER */
+            (edge_active == 0U) &&                                      /* 无边沿 */
+            (abs_error <= STRAIGHT_CRUISE_MAX_ERROR_X10) &&             /* 误差小 */
+            (active_count >= 1U) && (active_count <= 4U) &&             /* 有效窄线 */
+            (corner_state == CORNER_STATE_IDLE) &&                      /* 非角点 */
+            (gray_line_lost == 0U) &&                                   /* 未丢线 */
+            (gray_corner_diag_candidate == 0U) &&                       /* 无角点候选 */
+            (corner_candidate_left == 0U) &&
+            (corner_candidate_right == 0U) &&
+            (post_turn_recovery == 0U) ? 1U : 0U;                      /* 非弯后恢复 */
+        if (cruise_ok != 0U) {
+            cruise_stable++;
+            if (cruise_stable >= STRAIGHT_CRUISE_CONFIRM_CYCLES) {
+                dyn_base = SPEED_STRAIGHT_CRUISE;
+                if (gray_straight_cruise_active == 0U) {
+                    gray_straight_cruise_active = 1U;
+                    gray_straight_cruise_entry_count++;
+                }
+                gray_straight_cruise_stable_cycles = cruise_stable;
+            }
+        } else {
+            if (gray_straight_cruise_active != 0U) {
+                gray_straight_cruise_active = 0U;
+                gray_straight_cruise_exit_count++;
+            }
+            cruise_stable = 0U;
+            gray_straight_cruise_stable_cycles = 0U;
+        }
+    }
+#endif
 
     gray_dynamic_base_speed    = dyn_base;
     gray_correction_gain_scale = gain_scale;
@@ -1063,6 +1154,21 @@ void Gray8_LineTrack(void)
     if (correction >  max_correct) correction =  max_correct;
     if (correction < -max_correct) correction = -max_correct;
 
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+    /* CENTER制动: 反向微纠偏, 与原MEDIUM方向相反 */
+    if (center_brake_active != 0U && subzone == 0U) {
+        correction = (float)(-(int32_t)center_brake_side) *
+                     MEDIUM_EXIT_CENTER_BRAKE_CORRECTION;
+        center_brake_cycle++;
+        if (center_brake_cycle >= MEDIUM_EXIT_CENTER_BRAKE_CYCLES ||
+            corner_state != CORNER_STATE_IDLE || edge_active != 0U ||
+            gray_line_lost != 0U ||
+            (gray_corner_diag_candidate || corner_candidate_left || corner_candidate_right)) {
+            center_brake_active = 0U;
+        }
+    }
+#endif
+
     /* 回中趋势阻尼: abs(error)非增大3周期→纠偏×80%(2周期软化进入) */
     {
         static float prev_abs_err_damp = 0.0f;
@@ -1091,6 +1197,46 @@ void Gray8_LineTrack(void)
         }
         prev_abs_err_damp = abs_err;
     }
+
+#if GRAY_MEDIUM_EXIT_NEAR_DAMP_ENABLE
+    /* MEDIUM退出同侧NEAR局部限幅: 限制回中阶段的持续转向, 减少越线动量 */
+    {
+        static uint8_t med_exit_damp_active = 0U;
+        static int8_t  med_exit_side = 0;
+        static uint8_t prev_subzone_med = 0U;
+        int8_t cur_side = (error_x10 > 0) ? 1 : ((error_x10 < 0) ? -1 : 0);
+        /* 进入: MEDIUM→同侧NEAR */
+        if (prev_subzone_med == 2U && subzone == 1U && cur_side != 0 &&
+            med_exit_damp_active == 0U) {
+            med_exit_damp_active = 1U;
+            med_exit_side = cur_side;
+        }
+        /* 退出: CENTER, 换侧, MEDIUM/SHARP, 角点, 丢线, 边沿, REACQUIRE */
+        if (subzone == 0U || cur_side != med_exit_side ||
+            subzone >= 2U || edge_active != 0U ||
+            corner_state != CORNER_STATE_IDLE || gray_line_lost != 0U ||
+            (gray_corner_diag_candidate || corner_candidate_left || corner_candidate_right) ||
+            post_turn_recovery != 0U) {
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+            /* 从MEDIUM恢复链首次进入CENTER: 启动反向微纠制动 */
+            if (subzone == 0U && med_exit_damp_active != 0U && center_brake_active == 0U) {
+                center_brake_active = 1U;
+                center_brake_cycle = 0U;
+                center_brake_side = med_exit_side;
+                center_brake_entry_common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
+            }
+#endif
+            med_exit_damp_active = 0U;
+        }
+        if (med_exit_damp_active != 0U) {
+            if (correction > MEDIUM_EXIT_NEAR_CORRECTION_MAX)
+                correction = MEDIUM_EXIT_NEAR_CORRECTION_MAX;
+            else if (correction < -MEDIUM_EXIT_NEAR_CORRECTION_MAX)
+                correction = -MEDIUM_EXIT_NEAR_CORRECTION_MAX;
+        }
+        prev_subzone_med = subzone;
+    }
+#endif
 
     /*--- 临时机械误差补偿 (仅左转增强) ---*/
     gray_correction_before_trim = correction;
@@ -1326,12 +1472,53 @@ static int8_t  return_damp_prev_side = 0;
     }
 #endif
 
+    /* MEDIUM退出恢复窗口: MEDIUM→NEAR/CENTER时短暂提高加速斜率 */
+    {
+        static uint8_t prev_subzone_mr = 0U;
+        uint8_t mr_ok = (subzone <= 1U) &&                           /* NEAR或CENTER */
+            (prev_subzone_mr == 2U) &&                                /* 刚离开MEDIUM */
+            (edge_active == 0U) &&                                    /* 无边沿 */
+            (corner_state == CORNER_STATE_IDLE) &&                    /* 非角点 */
+            (gray_line_lost == 0U) &&                                 /* 未丢线 */
+            (gray_corner_diag_candidate == 0U) &&                     /* 无候选 */
+            (post_turn_recovery == 0U) ? 1U : 0U;                    /* 非弯后 */
+        if (mr_ok != 0U && med_recovery_active == 0U) {
+            med_recovery_active = 1U;
+            med_recovery_remaining = MEDIUM_RECOVERY_BOOST_CYCLES;
+            gray_medium_recovery_entry_count++;
+        }
+        if (med_recovery_active != 0U) {
+            if (med_recovery_remaining > 0U) {
+                med_recovery_remaining--;
+                gray_medium_recovery_cycles =
+                    (uint8_t)(MEDIUM_RECOVERY_BOOST_CYCLES - med_recovery_remaining);
+            } else {
+                med_recovery_active = 0U;
+                gray_medium_recovery_cycles = 0U;
+            }
+            /* 退出条件: 回到MEDIUM/SHARP/边沿/角点/丢线 */
+            if (subzone >= 2U || edge_active != 0U ||
+                corner_state != CORNER_STATE_IDLE || gray_line_lost != 0U ||
+                gray_corner_diag_candidate != 0U || post_turn_recovery != 0U) {
+                med_recovery_active = 0U;
+                med_recovery_remaining = 0U;
+                gray_medium_recovery_cycles = 0U;
+                gray_medium_recovery_cancel_count++;
+            }
+        }
+        gray_medium_recovery_active = med_recovery_active;
+        prev_subzone_mr = subzone;
+    }
+
     /*--- 斜坡限制 (所有正常循迹状态统一经过) ---*/
     gray_slew_limit(left_speed, right_speed, is_sharp_slew);
 
     /* CENTER: 进入首周期强制消除旧差速, 持续CENTER正常catchup */
     {
         static uint8_t prev_subzone_cu = 0xFFU;
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+        if (center_brake_active != 0U) goto skip_center_catchup;
+#endif
         if (subzone == 0) {
             float delta = gray_track_right_cmd - gray_track_left_cmd;
             float common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
@@ -1356,6 +1543,17 @@ static int8_t  return_damp_prev_side = 0;
         }
         prev_subzone_cu = subzone;
     }
+#if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
+skip_center_catchup: ;
+#endif
+
+#if GRAY_CENTER_SLEW_HISTORY_SYNC_ENABLE
+    /* CENTER后处理已修改gray_track_left/right_cmd, 同步SLEW历史防止下周期从旧差速起步 */
+    if (subzone == 0) {
+        prev_left_cmd  = gray_track_left_cmd;
+        prev_right_cmd = gray_track_right_cmd;
+    }
+#endif
 
     /*--- 输出 ---*/
     MotorA.Target_Encoder = gray_track_left_cmd  * 0.001f;
