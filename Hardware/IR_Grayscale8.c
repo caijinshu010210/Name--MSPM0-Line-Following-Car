@@ -229,6 +229,10 @@ static float    prev_right_cmd      = 0.0f;
 #define MEDIUM_EXIT_CENTER_BRAKE_CYCLES            4U
 #define MEDIUM_EXIT_CENTER_BRAKE_CORRECTION        6.0f
 
+/* MEDIUM退出同侧NEAR共同速度缓升: 限制共同目标每周期最多+2mm/s */
+#define GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE       1
+#define MEDIUM_EXIT_NEAR_COMMON_RISE_PER_CYCLE     2.0f
+
 #define GRAY_CORRECTION_POLARITY  (1.0f)
 
 /* 临时机械误差补偿 (新底盘到位后关闭)
@@ -727,11 +731,21 @@ void Gray8_ReadAll(uint8_t result[8])
 static uint8_t  med_recovery_active = 0U;
 static uint8_t  med_recovery_remaining = 0U;
 
+#if GRAY_MEDIUM_EXIT_NEAR_DAMP_ENABLE
+static uint8_t med_exit_damp_active = 0U;
+static int8_t  med_exit_side = 0;
+#endif
+
 #if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
 static uint8_t  center_brake_active = 0U;
 static uint8_t  center_brake_cycle = 0U;
 static int8_t   center_brake_side = 0;
 static float    center_brake_entry_common = 0.0f;
+#endif
+
+#if GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE
+static uint8_t  near_ramp_active = 0U;
+static float    near_ramp_common = 0.0f;
 #endif
 
 static void gray_slew_limit(float raw_l, float raw_r, uint8_t is_sharp)
@@ -1054,6 +1068,33 @@ void Gray8_LineTrack(void)
     }
 #endif
 
+#if GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE
+    /* MEDIUM退出同侧NEAR共同速度缓升: 每周期最多+2mm/s */
+    {
+        float entry_common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
+        /* 激活: MEDIUM→同侧NEAR, 且阻尼活跃 */
+        if (subzone == 1U && med_exit_damp_active != 0U && near_ramp_active == 0U) {
+            near_ramp_active = 1U;
+            near_ramp_common = entry_common;
+            if (near_ramp_common < (float)SPEED_MEDIUM)
+                near_ramp_common = (float)SPEED_MEDIUM;
+        }
+        /* 更新或清除 */
+        if (near_ramp_active != 0U) {
+            if (subzone == 1U && med_exit_damp_active != 0U &&
+                corner_state == CORNER_STATE_IDLE) {
+                near_ramp_common += MEDIUM_EXIT_NEAR_COMMON_RISE_PER_CYCLE;
+                if (near_ramp_common > (float)SPEED_NEAR_CENTER)
+                    near_ramp_common = (float)SPEED_NEAR_CENTER;
+                if (dyn_base > near_ramp_common)
+                    dyn_base = near_ramp_common;
+            } else {
+                near_ramp_active = 0U;
+            }
+        }
+    }
+#endif
+
     /* 弯后回中稳定窗口: CENTER限速至NEAR级别, 防刚压线全速冲过中心 */
     if (post_turn_recovery != 0U && corner_state == CORNER_STATE_IDLE) {
         post_turn_recovery_cycles++;
@@ -1201,8 +1242,6 @@ void Gray8_LineTrack(void)
 #if GRAY_MEDIUM_EXIT_NEAR_DAMP_ENABLE
     /* MEDIUM退出同侧NEAR局部限幅: 限制回中阶段的持续转向, 减少越线动量 */
     {
-        static uint8_t med_exit_damp_active = 0U;
-        static int8_t  med_exit_side = 0;
         static uint8_t prev_subzone_med = 0U;
         int8_t cur_side = (error_x10 > 0) ? 1 : ((error_x10 < 0) ? -1 : 0);
         /* 进入: MEDIUM→同侧NEAR */
