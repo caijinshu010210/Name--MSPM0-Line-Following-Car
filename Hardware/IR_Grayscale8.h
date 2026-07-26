@@ -73,7 +73,7 @@ extern volatile float   gray_correction_before_trim; /* 补偿前correction */
 extern volatile float   gray_correction_after_trim;  /* 补偿后correction(限幅后) */
 extern volatile uint8_t gray_temp_mech_comp_active;  /* 补偿是否激活 */
 
-/* 左侧90度直角弯入口被动诊断变量 */
+/* 左右90度直角弯入口被动诊断变量 */
 extern volatile uint8_t  gray_corner_diag_candidate;
 extern volatile uint8_t  gray_corner_diag_persist_cycles;
 extern volatile uint8_t  gray_corner_diag_latched;
@@ -81,10 +81,50 @@ extern volatile uint8_t  gray_corner_diag_rearm_cycles;
 extern volatile uint32_t gray_corner_diag_event_count;
 extern volatile uint32_t gray_corner_diag_cancel_count;
 extern volatile uint8_t  gray_corner_diag_last_event_mask;
+extern volatile int8_t   gray_corner_diag_last_event_direction; /* +1=左转, -1=右转 */
+extern volatile uint8_t  gray_corner_diag_armed; /* 中心窄线稳定后允许新角点 */
+extern volatile uint8_t  corner_candidate_score_left;
+extern volatile uint8_t  corner_candidate_score_right;
+extern volatile uint8_t  gray_mask_raw;
+extern volatile uint8_t  gray_mask_normalized;
+extern volatile uint8_t  corner_candidate_left;
+extern volatile uint8_t  corner_candidate_right;
+extern volatile uint8_t  corner_candidate_history_left;
+extern volatile uint8_t  corner_candidate_history_right;
+extern volatile uint8_t  corner_candidate_hits_left;
+extern volatile uint8_t  corner_candidate_hits_right;
+extern volatile uint8_t  corner_candidate_age;
+extern volatile uint8_t  corner_latched;
+extern volatile uint8_t  corner_latch_reason;
+extern volatile uint32_t corner_normal_latch_count;
+extern volatile uint32_t corner_white_bridge_latch_count;
+extern volatile uint32_t corner_candidate_reject_count;
+extern volatile uint32_t line_lost_count;
+
+#define CORNER_LATCH_REASON_NONE         0U
+#define CORNER_LATCH_REASON_NORMAL_3_OF_5 1U
+#define CORNER_LATCH_REASON_WHITE_BRIDGE  2U
+
+/* 角点事件至首次全白的被动时序诊断变量 */
+extern volatile uint8_t  gray_corner_diag_sequence_active;
+extern volatile uint16_t gray_corner_diag_cycles_since_event;
+extern volatile uint8_t  gray_corner_diag_last_nonwhite_mask;
+extern volatile uint8_t  gray_corner_diag_white_streak;
+extern volatile uint8_t  gray_corner_diag_white_captured;
+extern volatile uint16_t gray_corner_diag_first_white_cycles;
+extern volatile uint16_t gray_corner_diag_white_confirm_cycles;
+extern volatile uint8_t  gray_corner_diag_pre_white_mask;
+extern volatile uint32_t gray_corner_diag_white_capture_count;
+extern volatile uint32_t gray_corner_diag_sequence_timeout_count;
 
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
 void Gray8_EnterReacquire(void);
+void Gray8_CornerResetAfterTurn(void);
+uint8_t Gray8_PostTurnIsCentered(void);
+void Gray8_GetPostTurnAlignCommands(float base_speed,
+                                    float *left_cmd,
+                                    float *right_cmd);
 
 #endif

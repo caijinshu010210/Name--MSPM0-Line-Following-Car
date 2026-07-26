@@ -30,3 +30,7 @@ desktop.ini
 # Personal AI/editor settings
 .codex/
 .theia/
+
+# Backup source directories (excluded from build, excluded from git)
+Debug_backup/
+Debug_backup_20260715/

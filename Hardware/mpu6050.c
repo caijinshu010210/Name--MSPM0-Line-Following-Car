@@ -24,9 +24,12 @@
 
 #define MPU_I2C_HALF_PERIOD_US   5U
 #define MPU_I2C_HIGH_TIMEOUT_US  100U
-#define MPU_CALIBRATION_SAMPLES  200U
+#define MPU_CALIBRATION_WARMUP    100U   /* 丢弃传感器启动不稳定数据 */
+#define MPU_CALIBRATION_SAMPLES   500U   /* 校准总样本数 */
 #define MPU_CALIBRATION_MAX_ABS_MEAN_DPS  3.0f
 #define MPU_CALIBRATION_MAX_RANGE_DPS     4.0f
+#define MPU_ONLINE_BIAS_ALPHA     0.001f /* 在线更新系数 */
+#define MPU_ONLINE_BIAS_MAX_STEP  0.05f  /* 单周期最大零偏改变量(dps) */
 #define MPU_GYRO_LSB_PER_DPS     65.5f
 #define MPU_SERVICE_DT_S         0.010f
 
@@ -59,6 +62,10 @@ volatile int16_t  mpu_diag_gyro_z_raw        = 0;
 volatile float    mpu_diag_gyro_z_dps        = 0.0f;
 volatile float    mpu_diag_bias_z_dps        = 0.0f;
 volatile float    mpu_diag_yaw_deg           = 0.0f;
+volatile float    mpu_turn_relative_deg      = 0.0f;
+volatile uint8_t  mpu_turn_integrate         = 0U;
+volatile uint8_t  mpu_online_bias_enable     = 0U;
+volatile uint32_t mpu_straight_cycles        = 0U;
 volatile uint32_t mpu_diag_service_count     = 0U;
 volatile uint32_t mpu_diag_read_ok_count     = 0U;
 volatile uint32_t mpu_diag_read_error_count  = 0U;
@@ -503,7 +510,16 @@ void MPU6050_PollService(void)
         float abs_mean_dps;
 
         mpu_diag_gyro_z_dps = raw_dps;
-        if (calibration_count == 0U) {
+        calibration_count++;
+        /* 丢弃前MPU_CALIBRATION_WARMUP个样本(传感器启动不稳定期) */
+        if (calibration_count <= MPU_CALIBRATION_WARMUP) {
+            calibration_sum_dps = 0.0f;
+            calibration_min_dps = 0.0f;
+            calibration_max_dps = 0.0f;
+            mpu_poll_busy = 0U;
+            return;
+        }
+        if (calibration_count == (MPU_CALIBRATION_WARMUP + 1U)) {
             calibration_min_dps = raw_dps;
             calibration_max_dps = raw_dps;
         } else {
@@ -511,10 +527,10 @@ void MPU6050_PollService(void)
             if (raw_dps > calibration_max_dps) calibration_max_dps = raw_dps;
         }
         calibration_sum_dps += raw_dps;
-        calibration_count++;
-        if (calibration_count >= MPU_CALIBRATION_SAMPLES) {
+        if (calibration_count >= (MPU_CALIBRATION_WARMUP + MPU_CALIBRATION_SAMPLES)) {
             mpu_diag_calibration_last_mean_dps =
                 calibration_sum_dps / (float)MPU_CALIBRATION_SAMPLES;
+            /* 重置为0, 准备可能的重新校准 */
             mpu_diag_calibration_last_range_dps =
                 calibration_max_dps - calibration_min_dps;
             abs_mean_dps = (mpu_diag_calibration_last_mean_dps >= 0.0f) ?
@@ -541,11 +557,25 @@ void MPU6050_PollService(void)
     }
 
     mpu_diag_gyro_z_dps = raw_dps - mpu_diag_bias_z_dps;
+    /* 全局累计(诊断用) */
     mpu_diag_yaw_deg += mpu_diag_gyro_z_dps * MPU_SERVICE_DT_S;
     if (mpu_diag_yaw_deg >= 180.0f) {
         mpu_diag_yaw_deg -= 360.0f;
     } else if (mpu_diag_yaw_deg < -180.0f) {
         mpu_diag_yaw_deg += 360.0f;
+    }
+    /* 每次转弯独立累计(仅在TURN期间) */
+    if (mpu_turn_integrate != 0U) {
+        mpu_turn_relative_deg += mpu_diag_gyro_z_dps * MPU_SERVICE_DT_S;
+    }
+    /* 在线慢速零偏更新(仅可信直线阶段) */
+    if (mpu_online_bias_enable != 0U) {
+        float bias_correction = MPU_ONLINE_BIAS_ALPHA * (raw_dps - mpu_diag_bias_z_dps);
+        if (bias_correction > MPU_ONLINE_BIAS_MAX_STEP)
+            bias_correction = MPU_ONLINE_BIAS_MAX_STEP;
+        else if (bias_correction < -MPU_ONLINE_BIAS_MAX_STEP)
+            bias_correction = -MPU_ONLINE_BIAS_MAX_STEP;
+        mpu_diag_bias_z_dps += bias_correction;
     }
     mpu_poll_busy = 0U;
 }

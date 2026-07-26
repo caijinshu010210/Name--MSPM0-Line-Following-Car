@@ -21,6 +21,10 @@ extern volatile int16_t  mpu_diag_gyro_z_raw;
 extern volatile float    mpu_diag_gyro_z_dps;
 extern volatile float    mpu_diag_bias_z_dps;
 extern volatile float    mpu_diag_yaw_deg;
+extern volatile float    mpu_turn_relative_deg;   /* 本次转弯独立累计角度 */
+extern volatile uint8_t  mpu_turn_integrate;       /* 1=转弯积分中 */
+extern volatile uint8_t  mpu_online_bias_enable;   /* 在线零偏更新开关 */
+extern volatile uint32_t mpu_straight_cycles;      /* 可信直线连续周期数 */
 extern volatile uint32_t mpu_diag_service_count;
 extern volatile uint32_t mpu_diag_read_ok_count;
 extern volatile uint32_t mpu_diag_read_error_count;

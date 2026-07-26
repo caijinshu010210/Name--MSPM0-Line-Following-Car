@@ -1,6 +1,10 @@
 eclipse.preferences.version=1
 encoding//Debug/Control/subdir_rules.mk=UTF-8
 encoding//Debug/Control/subdir_vars.mk=UTF-8
+encoding//Debug/Debug_backup/S0_backup/subdir_rules.mk=UTF-8
+encoding//Debug/Debug_backup/S0_backup/subdir_vars.mk=UTF-8
+encoding//Debug/Debug_backup_20260715/subdir_rules.mk=UTF-8
+encoding//Debug/Debug_backup_20260715/subdir_vars.mk=UTF-8
 encoding//Debug/Hardware/subdir_rules.mk=UTF-8
 encoding//Debug/Hardware/subdir_vars.mk=UTF-8
 encoding//Debug/makefile=UTF-8

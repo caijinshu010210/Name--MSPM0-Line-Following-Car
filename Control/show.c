@@ -3,13 +3,14 @@
  * 显示内容: 小车模式、传感器状态、转向、电机速度、电压
  */
 #include "show.h"
+#include "IR_Grayscale8.h" /* gray_line[8], gray_track_correction, gray_dynamic_base_speed */
 
 /*
  * OLED显示函数
  * 显示布局:
  *   第1行: 小车模式 + 运行模式
- *   第2行: 8路传感器状态 (从左到右)
- *   第3行: 转向差值
+ *   第2行: 8路CD4051灰度传感器状态 (从左到右, 1=黑线)
+ *   第3行: 纠偏量 + 基础速度
  *   第4行: 左电机目标/实际速度
  *   第5行: 右电机目标/实际速度
  *   第6行: 电压 + 运行状态
@@ -19,23 +20,23 @@ void oled_show(void) {
     memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
 
     /* 第1行: 小车模式 + 运行模式 */
-    if (Car_Mode == 3)  OLED_ShowString(0, 0, "Diff");
+    OLED_ShowString(0, 0, "GRAY");
 
     if (Run_Mode == 0)       OLED_ShowString(90, 0, "APP");
     else if (Run_Mode == 1)  OLED_ShowString(90, 0, "IRF");
 
-    /* 第2行: 8路传感器状态 (0=黑线, 1=白底) */
+    /* 第2行: 8路CD4051灰度传感器 (1=黑线) */
     for (i = 0; i < 8; i++) {
-        OLED_ShowNumber(i * 16, 10, ir_s[i], 1, 12);
+        OLED_ShowNumber(i * 16, 10, gray_line[i], 1, 12);
     }
 
-    /* 第3行: 转向差值 + 基础速度 */
-    OLED_ShowString(0, 20, "VZ");
-    if (turn_diff < 0)  OLED_ShowString(24, 20, "-");
-    else                 OLED_ShowString(24, 20, "+");
-    OLED_ShowNumber(32, 20, myabs((int)(turn_diff)), 4, 12);
+    /* 第3行: 纠偏量 + 基础速度 */
+    OLED_ShowString(0, 20, "CR");
+    if (gray_track_correction < 0)  OLED_ShowString(24, 20, "-");
+    else                             OLED_ShowString(24, 20, "+");
+    OLED_ShowNumber(32, 20, myabs((int)(gray_track_correction)), 4, 12);
     OLED_ShowString(72, 20, "SP");
-    OLED_ShowNumber(92, 20, (int)base_speed_mm, 3, 12);
+    OLED_ShowNumber(92, 20, (int)gray_dynamic_base_speed, 3, 12);
 
     /* 第4行: 左电机目标/实际速度 */
     OLED_ShowString(0, 30, "L");

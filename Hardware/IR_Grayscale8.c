@@ -81,16 +81,50 @@ volatile uint8_t  gray_corner_diag_rearm_cycles    = 0;
 volatile uint32_t gray_corner_diag_event_count     = 0U;
 volatile uint32_t gray_corner_diag_cancel_count    = 0U;
 volatile uint8_t  gray_corner_diag_last_event_mask = 0;
+volatile int8_t   gray_corner_diag_last_event_direction = 0;
+volatile uint8_t  gray_corner_diag_armed = 0U;
+volatile uint8_t  corner_candidate_score_left = 0U;
+volatile uint8_t  corner_candidate_score_right = 0U;
+volatile uint8_t  gray_mask_raw = 0U;
+volatile uint8_t  gray_mask_normalized = 0U;
+volatile uint8_t  corner_candidate_left = 0U;
+volatile uint8_t  corner_candidate_right = 0U;
+volatile uint8_t  corner_candidate_history_left = 0U;
+volatile uint8_t  corner_candidate_history_right = 0U;
+volatile uint8_t  corner_candidate_hits_left = 0U;
+volatile uint8_t  corner_candidate_hits_right = 0U;
+volatile uint8_t  corner_candidate_age = 0xFFU;
+volatile uint8_t  corner_latched = 0U;
+volatile uint8_t  corner_latch_reason = CORNER_LATCH_REASON_NONE;
+volatile uint32_t corner_normal_latch_count = 0U;
+volatile uint32_t corner_white_bridge_latch_count = 0U;
+volatile uint32_t corner_candidate_reject_count = 0U;
+volatile uint32_t line_lost_count = 0U;
+
+volatile uint8_t  gray_corner_diag_sequence_active       = 0;
+volatile uint16_t gray_corner_diag_cycles_since_event    = 0U;
+volatile uint8_t  gray_corner_diag_last_nonwhite_mask    = 0;
+volatile uint8_t  gray_corner_diag_white_streak          = 0;
+volatile uint8_t  gray_corner_diag_white_captured        = 0;
+volatile uint16_t gray_corner_diag_first_white_cycles    = 0U;
+volatile uint16_t gray_corner_diag_white_confirm_cycles  = 0U;
+volatile uint8_t  gray_corner_diag_pre_white_mask        = 0;
+volatile uint32_t gray_corner_diag_white_capture_count   = 0U;
+volatile uint32_t gray_corner_diag_sequence_timeout_count = 0U;
 
 static uint8_t  prev_flag_stop      = 1;
 static uint8_t  curve_downgrade_cnt = 0;
+static int8_t   corner_candidate_direction = 0;
+static uint8_t  corner_candidate_last_mask_left = 0U;
+static uint8_t  corner_candidate_last_mask_right = 0U;
 static float    prev_left_cmd       = 0.0f;
 static float    prev_right_cmd      = 0.0f;
 
 /*==========================================================================
  * 循迹参数
  *==========================================================================*/
-#define GRAY_KP               19.0f
+#define GRAY_KP               19.0f   /* ALIGN纠偏Kp, 已验证稳定 */
+#define GRAY_KP_TRACK         14.0f   /* 普通TRACK巡线Kp */
 #define GRAY_MAX_CORRECT      50.0f
 #define GRAY_SAFE_MAX_CORRECT 33.0f
 
@@ -105,14 +139,16 @@ static float    prev_right_cmd      = 0.0f;
 #define SUBZONE_MEDIUM_THRESH     55
 
 /* 各子区域速度和增益 */
-#define SPEED_CENTER              115.0f
-#define SPEED_NEAR_CENTER         100.0f
+#define SPEED_CENTER              203.0f
+#define SPEED_NEAR_CENTER         175.0f
 #define SPEED_MEDIUM              90.0f
 #define SPEED_REACQUIRE           70.0f
 
 /* 急弯分级速度 */
-#define SPEED_SHARP_ENTRY         86.0f
-#define SPEED_SHARP_DEEP          88.0f
+#define SPEED_SHARP_ENTRY         86.0f   /* 外侧单传感器(X2/X7单路) */
+#define SPEED_SHARP_DEEP          88.0f   /* 外侧单传感器持续 */
+#define SPEED_SHARP_ENTRY_DUAL    94.0f   /* 双传感器(X2+X3或X6+X7) */
+#define SPEED_SHARP_DEEP_DUAL     96.0f   /* 双传感器持续 */
 
 /* 急弯分级增益 */
 #define GAIN_CENTER               1.0f
@@ -123,7 +159,7 @@ static float    prev_right_cmd      = 0.0f;
 
 /* 急弯分级最大修正量 */
 #define MAX_CORRECT_CENTER        25.0f
-#define MAX_CORRECT_NEAR_CENTER   25.0f
+#define MAX_CORRECT_NEAR_CENTER   18.0f
 #define MAX_CORRECT_MEDIUM        45.0f
 #define MAX_CORRECT_SHARP_ENTRY   56.0f
 #define MAX_CORRECT_SHARP_DEEP    73.0f
@@ -148,8 +184,16 @@ static float    prev_right_cmd      = 0.0f;
 
 #define EDGE_SENSOR_MASK          0xC3U   /* bit0(S0), bit1(S1), bit6(S6), bit7(S7) */
 
-#define CORNER_DIAG_CONFIRM_CYCLES  2U
+#define CORNER_DIAG_CONFIRM_CYCLES  3U
+#define CORNER_DIAG_WINDOW_CYCLES   5U
+#define CORNER_DIAG_WINDOW_MASK \
+    ((uint8_t)((1U << CORNER_DIAG_WINDOW_CYCLES) - 1U))
+#define CORNER_DIAG_BRIDGE_WINDOW_MASK 0x0FU
+#define CORNER_DIAG_BRIDGE_MIN_HITS    2U
+#define CORNER_DIAG_BRIDGE_MAX_AGE     1U
 #define CORNER_DIAG_REARM_CYCLES   10U
+#define CORNER_DIAG_WHITE_CONFIRM_CYCLES  3U
+#define GRAY_CORNER_DIAG_SEQUENCE_TIMEOUT_CYCLES  2000U
 
 #define GRAY_CORRECTION_POLARITY  (1.0f)
 
@@ -197,33 +241,194 @@ static uint8_t gray_sat_inc_u8(uint8_t value)
     return (value < 0xFFU) ? (uint8_t)(value + 1U) : value;
 }
 
-static void gray_corner_diag_update(uint8_t sensor_mask, int32_t active_count)
+static uint16_t gray_sat_inc_u16(uint16_t value)
 {
-    uint8_t candidate = ((((sensor_mask & 0x0FU) == 0x0FU) &&
-                          ((sensor_mask & 0xE0U) == 0U)) ? 1U : 0U);
+    return (value < 0xFFFFU) ? (uint16_t)(value + 1U) : value;
+}
+
+static uint8_t gray_popcount_u8(uint8_t value)
+{
+    uint8_t count = 0U;
+
+    while (value != 0U) {
+        count = (uint8_t)(count + (value & 1U));
+        value >>= 1U;
+    }
+    return count;
+}
+
+static int8_t gray_corner_candidate_direction(uint8_t sensor_mask)
+{
+    uint8_t width;
+    uint8_t expected_mask;
+
+    if ((sensor_mask == 0x00U) || (sensor_mask == 0xFFU)) {
+        return 0;
+    }
+
+    if (((sensor_mask & 0x01U) != 0U) && ((sensor_mask & 0x80U) == 0U)) {
+        width = 0U;
+        while ((width < 8U) && ((sensor_mask & (uint8_t)(1U << width)) != 0U)) {
+            width++;
+        }
+        expected_mask = (uint8_t)((1U << width) - 1U);
+        if ((width >= 4U) && (sensor_mask == expected_mask)) {
+            return 1;
+        }
+    }
+
+    if (((sensor_mask & 0x80U) != 0U) && ((sensor_mask & 0x01U) == 0U)) {
+        width = 0U;
+        while ((width < 8U) &&
+               ((sensor_mask & (uint8_t)(0x80U >> width)) != 0U)) {
+            width++;
+        }
+        expected_mask = (uint8_t)(0xFFU << (8U - width));
+        if ((width >= 4U) && (sensor_mask == expected_mask)) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+static uint8_t gray_corner_latch(int8_t direction,
+                                 uint8_t event_mask,
+                                 uint8_t latch_reason)
+{
+    gray_corner_diag_latched = 1U;
+    corner_latched = 1U;
+    gray_corner_diag_event_count++;
+    gray_corner_diag_last_event_mask = event_mask;
+    gray_corner_diag_last_event_direction = direction;
+    gray_corner_diag_armed = 0U;
+    corner_candidate_direction = direction;
+    corner_latch_reason = latch_reason;
+    if (latch_reason == CORNER_LATCH_REASON_NORMAL_3_OF_5) {
+        corner_normal_latch_count++;
+    } else if (latch_reason == CORNER_LATCH_REASON_WHITE_BRIDGE) {
+        corner_white_bridge_latch_count++;
+    }
+    return 1U;
+}
+
+static uint8_t gray_corner_diag_update(uint8_t sensor_mask, int32_t active_count)
+{
+    int8_t candidate_direction = gray_corner_candidate_direction(sensor_mask);
+    uint8_t candidate;
+    uint8_t previous_score_left = corner_candidate_score_left;
+    uint8_t previous_score_right = corner_candidate_score_right;
+    uint8_t bridge_hits_left;
+    uint8_t bridge_hits_right;
     uint8_t normal_narrow = (((active_count >= 1) && (active_count <= 3) &&
                               ((sensor_mask & 0xC3U) == 0U) &&
                               ((sensor_mask & 0x18U) != 0U)) ? 1U : 0U);
 
+    candidate = (candidate_direction != 0) ? 1U : 0U;
+
     gray_corner_diag_candidate = candidate;
+    corner_candidate_left = (candidate_direction > 0) ? 1U : 0U;
+    corner_candidate_right = (candidate_direction < 0) ? 1U : 0U;
 
     if (gray_corner_diag_latched == 0U) {
-        gray_corner_diag_rearm_cycles = 0U;
-        if (candidate != 0U) {
-            gray_corner_diag_persist_cycles =
-                gray_sat_inc_u8(gray_corner_diag_persist_cycles);
-            if (gray_corner_diag_persist_cycles >= CORNER_DIAG_CONFIRM_CYCLES) {
-                gray_corner_diag_latched = 1U;
-                gray_corner_diag_event_count++;
-                gray_corner_diag_last_event_mask = sensor_mask;
-            }
-        } else {
-            if (gray_corner_diag_persist_cycles == 1U) {
-                gray_corner_diag_cancel_count++;
+        if (gray_corner_diag_armed == 0U) {
+            if (normal_narrow != 0U) {
+                gray_corner_diag_rearm_cycles =
+                    gray_sat_inc_u8(gray_corner_diag_rearm_cycles);
+                if (gray_corner_diag_rearm_cycles >= CORNER_DIAG_REARM_CYCLES) {
+                    gray_corner_diag_armed = 1U;
+                    gray_corner_diag_rearm_cycles = 0U;
+                }
+            } else {
+                gray_corner_diag_rearm_cycles = 0U;
             }
             gray_corner_diag_persist_cycles = 0U;
+            corner_candidate_history_left = 0U;
+            corner_candidate_history_right = 0U;
+            corner_candidate_score_left = 0U;
+            corner_candidate_score_right = 0U;
+            corner_candidate_hits_left = 0U;
+            corner_candidate_hits_right = 0U;
+            corner_candidate_age = 0xFFU;
+            corner_candidate_last_mask_left = 0U;
+            corner_candidate_last_mask_right = 0U;
+            corner_candidate_direction = 0;
+            return 0U;
         }
-        return;
+
+        gray_corner_diag_rearm_cycles = 0U;
+        if (candidate_direction > 0) {
+            corner_candidate_last_mask_left = sensor_mask;
+            corner_candidate_age = 0U;
+        } else if (candidate_direction < 0) {
+            corner_candidate_last_mask_right = sensor_mask;
+            corner_candidate_age = 0U;
+        } else if ((previous_score_left != 0U) || (previous_score_right != 0U)) {
+            corner_candidate_age = gray_sat_inc_u8(corner_candidate_age);
+        } else {
+            corner_candidate_age = 0xFFU;
+        }
+
+        corner_candidate_history_left = (uint8_t)(
+            ((corner_candidate_history_left << 1U) |
+             ((candidate_direction > 0) ? 1U : 0U)) & CORNER_DIAG_WINDOW_MASK);
+        corner_candidate_history_right = (uint8_t)(
+            ((corner_candidate_history_right << 1U) |
+             ((candidate_direction < 0) ? 1U : 0U)) & CORNER_DIAG_WINDOW_MASK);
+        corner_candidate_score_left = gray_popcount_u8(corner_candidate_history_left);
+        corner_candidate_score_right = gray_popcount_u8(corner_candidate_history_right);
+        corner_candidate_hits_left = corner_candidate_score_left;
+        corner_candidate_hits_right = corner_candidate_score_right;
+
+        if ((corner_candidate_score_left >= CORNER_DIAG_CONFIRM_CYCLES) &&
+            (corner_candidate_score_right == 0U)) {
+            corner_candidate_direction = 1;
+        } else if ((corner_candidate_score_right >= CORNER_DIAG_CONFIRM_CYCLES) &&
+                   (corner_candidate_score_left == 0U)) {
+            corner_candidate_direction = -1;
+        } else {
+            corner_candidate_direction = 0;
+        }
+        gray_corner_diag_persist_cycles =
+            (corner_candidate_score_left > corner_candidate_score_right) ?
+            corner_candidate_score_left : corner_candidate_score_right;
+
+        if (corner_candidate_direction != 0) {
+            return gray_corner_latch(corner_candidate_direction,
+                                     sensor_mask,
+                                     CORNER_LATCH_REASON_NORMAL_3_OF_5);
+        }
+
+        bridge_hits_left = gray_popcount_u8(
+            (uint8_t)(corner_candidate_history_left & CORNER_DIAG_BRIDGE_WINDOW_MASK));
+        bridge_hits_right = gray_popcount_u8(
+            (uint8_t)(corner_candidate_history_right & CORNER_DIAG_BRIDGE_WINDOW_MASK));
+        if ((sensor_mask == 0x00U) && (Flag_Stop == 0U) &&
+            (corner_candidate_age <= CORNER_DIAG_BRIDGE_MAX_AGE)) {
+            if ((bridge_hits_left >= CORNER_DIAG_BRIDGE_MIN_HITS) &&
+                (bridge_hits_right == 0U)) {
+                return gray_corner_latch(1,
+                                         corner_candidate_last_mask_left,
+                                         CORNER_LATCH_REASON_WHITE_BRIDGE);
+            }
+            if ((bridge_hits_right >= CORNER_DIAG_BRIDGE_MIN_HITS) &&
+                (bridge_hits_left == 0U)) {
+                return gray_corner_latch(-1,
+                                         corner_candidate_last_mask_right,
+                                         CORNER_LATCH_REASON_WHITE_BRIDGE);
+            }
+            if ((bridge_hits_left != 0U) || (bridge_hits_right != 0U)) {
+                corner_candidate_reject_count++;
+            }
+        }
+
+        if ((candidate == 0U) &&
+            ((previous_score_left != 0U) || (previous_score_right != 0U)) &&
+            (corner_candidate_score_left == 0U) &&
+            (corner_candidate_score_right == 0U)) {
+            gray_corner_diag_cancel_count++;
+        }
+        return 0U;
     }
 
     if (candidate != 0U) {
@@ -236,11 +441,77 @@ static void gray_corner_diag_update(uint8_t sensor_mask, int32_t active_count)
             gray_sat_inc_u8(gray_corner_diag_rearm_cycles);
         if (gray_corner_diag_rearm_cycles >= CORNER_DIAG_REARM_CYCLES) {
             gray_corner_diag_latched = 0U;
+            corner_latched = 0U;
+            corner_latch_reason = CORNER_LATCH_REASON_NONE;
             gray_corner_diag_persist_cycles = 0U;
             gray_corner_diag_rearm_cycles = 0U;
+            corner_candidate_direction = 0;
+            gray_corner_diag_armed = 1U;
+            corner_candidate_history_left = 0U;
+            corner_candidate_history_right = 0U;
+            corner_candidate_score_left = 0U;
+            corner_candidate_score_right = 0U;
+            corner_candidate_hits_left = 0U;
+            corner_candidate_hits_right = 0U;
+            corner_candidate_age = 0xFFU;
+            corner_candidate_last_mask_left = 0U;
+            corner_candidate_last_mask_right = 0U;
         }
     } else {
         gray_corner_diag_rearm_cycles = 0U;
+    }
+    return 0U;
+}
+
+static void gray_corner_sequence_diag_update(uint8_t sensor_mask, uint8_t event_started)
+{
+    if (event_started != 0U) {
+        gray_corner_diag_sequence_active      = 1U;
+        gray_corner_diag_cycles_since_event   = 0U;
+        gray_corner_diag_last_nonwhite_mask   = sensor_mask;
+        gray_corner_diag_white_streak         = 0U;
+        gray_corner_diag_white_captured       = 0U;
+        gray_corner_diag_first_white_cycles   = 0U;
+        gray_corner_diag_white_confirm_cycles = 0U;
+        gray_corner_diag_pre_white_mask       = 0U;
+        return;
+    }
+
+    if (gray_corner_diag_sequence_active == 0U) {
+        return;
+    }
+
+    gray_corner_diag_cycles_since_event =
+        gray_sat_inc_u16(gray_corner_diag_cycles_since_event);
+
+    if ((sensor_mask != 0x00U) && (sensor_mask != 0xFFU)) {
+        gray_corner_diag_last_nonwhite_mask = sensor_mask;
+    }
+
+    if (sensor_mask == 0x00U) {
+        if (gray_corner_diag_white_streak == 0U) {
+            gray_corner_diag_first_white_cycles =
+                gray_corner_diag_cycles_since_event;
+            gray_corner_diag_pre_white_mask =
+                gray_corner_diag_last_nonwhite_mask;
+        }
+        gray_corner_diag_white_streak =
+            gray_sat_inc_u8(gray_corner_diag_white_streak);
+        if (gray_corner_diag_white_streak >= CORNER_DIAG_WHITE_CONFIRM_CYCLES) {
+            gray_corner_diag_white_captured = 1U;
+            gray_corner_diag_white_confirm_cycles =
+                gray_corner_diag_cycles_since_event;
+            gray_corner_diag_white_capture_count++;
+            gray_corner_diag_sequence_active = 0U;
+        }
+    } else {
+        gray_corner_diag_white_streak = 0U;
+    }
+
+    if ((gray_corner_diag_sequence_active != 0U) &&
+        (gray_corner_diag_cycles_since_event > GRAY_CORNER_DIAG_SEQUENCE_TIMEOUT_CYCLES)) {
+        gray_corner_diag_sequence_active = 0U;
+        gray_corner_diag_sequence_timeout_count++;
     }
 }
 
@@ -272,6 +543,7 @@ void Gray8_Init(void)
     DL_GPIO_clearPins(GRAY_AD2_PORT, GRAY_AD2_PIN_AD2_PIN);
     gray_curve_state = 0;
     prev_flag_stop   = 1;
+    corner_candidate_direction = 0;
     prev_left_cmd    = 0.0f;
     prev_right_cmd   = 0.0f;
     gray_corner_diag_candidate       = 0U;
@@ -281,7 +553,42 @@ void Gray8_Init(void)
     gray_corner_diag_event_count     = 0U;
     gray_corner_diag_cancel_count    = 0U;
     gray_corner_diag_last_event_mask = 0U;
+    gray_corner_diag_last_event_direction = 0;
+    gray_corner_diag_armed = 0U;
+    corner_candidate_history_left = 0U;
+    corner_candidate_history_right = 0U;
+    corner_candidate_score_left = 0U;
+    corner_candidate_score_right = 0U;
+    corner_candidate_hits_left = 0U;
+    corner_candidate_hits_right = 0U;
+    corner_candidate_age = 0xFFU;
+    corner_candidate_last_mask_left = 0U;
+    corner_candidate_last_mask_right = 0U;
+    gray_mask_raw = 0U;
+    gray_mask_normalized = 0U;
+    corner_candidate_left = 0U;
+    corner_candidate_right = 0U;
+    corner_latched = 0U;
+    corner_latch_reason = CORNER_LATCH_REASON_NONE;
+    corner_normal_latch_count = 0U;
+    corner_white_bridge_latch_count = 0U;
+    corner_candidate_reject_count = 0U;
+    line_lost_count = 0U;
+    gray_corner_diag_sequence_active        = 0U;
+    gray_corner_diag_cycles_since_event     = 0U;
+    gray_corner_diag_last_nonwhite_mask     = 0U;
+    gray_corner_diag_white_streak           = 0U;
+    gray_corner_diag_white_captured         = 0U;
+    gray_corner_diag_first_white_cycles     = 0U;
+    gray_corner_diag_white_confirm_cycles   = 0U;
+    gray_corner_diag_pre_white_mask         = 0U;
+    gray_corner_diag_white_capture_count    = 0U;
+    gray_corner_diag_sequence_timeout_count = 0U;
 }
+
+static uint8_t post_turn_recovery = 0U;
+static uint8_t post_turn_center_cnt = 0U;
+static uint16_t post_turn_recovery_cycles = 0U;
 
 void Gray8_EnterReacquire(void)
 {
@@ -289,6 +596,80 @@ void Gray8_EnterReacquire(void)
     curve_downgrade_cnt    = 0;
     gray_clear_outputs();
     gray_curve_state = 1;
+    /* 弯后回中稳定窗口: REACQUIRE后限制CENTER速度, 防止刚压线就全速冲过中心 */
+    post_turn_recovery = 1U;
+    post_turn_center_cnt = 0U;
+    post_turn_recovery_cycles = 0U;
+}
+
+void Gray8_CornerResetAfterTurn(void)
+{
+    gray_corner_diag_candidate = 0U;
+    gray_corner_diag_persist_cycles = 0U;
+    gray_corner_diag_latched = 0U;
+    gray_corner_diag_rearm_cycles = 0U;
+    gray_corner_diag_armed = 0U;
+    corner_candidate_history_left = 0U;
+    corner_candidate_history_right = 0U;
+    corner_candidate_score_left = 0U;
+    corner_candidate_score_right = 0U;
+    corner_candidate_hits_left = 0U;
+    corner_candidate_hits_right = 0U;
+    corner_candidate_age = 0xFFU;
+    corner_candidate_last_mask_left = 0U;
+    corner_candidate_last_mask_right = 0U;
+    corner_candidate_left = 0U;
+    corner_candidate_right = 0U;
+    corner_latched = 0U;
+    corner_latch_reason = CORNER_LATCH_REASON_NONE;
+    gray_corner_diag_sequence_active = 0U;
+    gray_corner_diag_white_streak = 0U;
+    gray_corner_diag_white_captured = 0U;
+    corner_candidate_direction = 0;
+}
+
+uint8_t Gray8_PostTurnIsCentered(void)
+{
+    return (((gray_active_count >= 1) && (gray_active_count <= 3) &&
+             ((gray_track_sensor_mask & 0xC3U) == 0U) &&
+             ((gray_track_sensor_mask & 0x18U) != 0U)) ? 1U : 0U);
+}
+
+void Gray8_GetPostTurnAlignCommands(float base_speed,
+                                    float *left_cmd,
+                                    float *right_cmd)
+{
+    float correction;
+    float max_correction = GRAY_SAFE_MAX_CORRECT;
+    int16_t error_x10;
+
+    if ((left_cmd == 0) || (right_cmd == 0) || (gray_active_count <= 0)) {
+        return;
+    }
+
+    error_x10 = (int16_t)(gray_weighted_sum * 10 / gray_active_count);
+    correction = GRAY_CORRECTION_POLARITY * GRAY_KP * (float)error_x10 / 10.0f;
+    if (correction > max_correction) correction = max_correction;
+    if (correction < -max_correction) correction = -max_correction;
+#if GRAY_TEMP_MECH_COMP_ENABLE
+    if (correction < -0.5f) {
+        correction *= GRAY_LEFT_TURN_GAIN;
+        if (correction < -max_correction) correction = -max_correction;
+    }
+#endif
+
+    /* 实车映射: *left_cmd→MotorB→右轮, *right_cmd→MotorA→左轮。
+     * correction>0(X8侧): 右轮减速/左轮快速 → 车头右转靠线;
+     * correction<0(X1侧): 左轮减速/右轮快速 → 车头左转靠线。 */
+    if (correction >= 0.0f) {
+        *right_cmd = base_speed;
+        *left_cmd  = base_speed - correction;
+    } else {
+        *right_cmd = base_speed + correction;
+        *left_cmd  = base_speed;
+    }
+    if (*left_cmd < 0.0f) *left_cmd = 0.0f;
+    if (*right_cmd < 0.0f) *right_cmd = 0.0f;
 }
 
 void Gray8_ReadAll(uint8_t result[8])
@@ -381,6 +762,7 @@ void Gray8_LineTrack(void)
     float   inner_min;
     uint8_t buf[8];
     uint8_t sensor_mask = 0;
+    uint8_t raw_mask = 0;
     uint8_t first_active = 0xFF;
     uint8_t last_active  = 0;
     uint8_t edge_active  = 0;
@@ -388,6 +770,7 @@ void Gray8_LineTrack(void)
     uint8_t subzone;
     uint8_t is_sharp_slew = 0;
     uint8_t i;
+    uint8_t corner_event_started;
 
     /*--- 检测 Flag_Stop 启动边沿 ---*/
     if (prev_flag_stop && !Flag_Stop) {
@@ -397,10 +780,12 @@ void Gray8_LineTrack(void)
 
     /*--- 读取灰度 ---*/
     Gray8_ReadAll(buf);
-    (void)buf;
 
     /*--- 计算加权位置 ---*/
     for (i = 0; i < 8; i++) {
+        if (buf[i] != 0U) {
+            raw_mask |= (uint8_t)(1U << i);
+        }
         if (gray_line[i]) {
             weighted_sum += gray_weights[i];
             active_count++;
@@ -411,13 +796,49 @@ void Gray8_LineTrack(void)
     }
 
     gray_active_count       = active_count;
+    gray_mask_raw           = raw_mask;
+    gray_mask_normalized    = sensor_mask;
     gray_weighted_sum       = weighted_sum;
     gray_track_sensor_mask  = sensor_mask;
     gray_track_first_active = first_active;
     gray_track_last_active  = last_active;
     gray_track_active_span  = (first_active == 0xFF) ? 0 : (uint8_t)(last_active - first_active + 1);
 
-    gray_corner_diag_update(sensor_mask, active_count);
+    corner_event_started = gray_corner_diag_update(sensor_mask, active_count);
+    gray_corner_sequence_diag_update(sensor_mask, corner_event_started);
+
+    /* 角点锁存后立即结束本周期灰度循迹, 交由ISR层原子锁存方向和ADVANCE命令。
+     * 禁止普通循迹以角点mask运行纠偏, 也禁止LINE_LOST覆盖。 */
+    if (corner_event_started != 0U) {
+        gray_clear_outputs();
+        gray_curve_state = 1U;
+        gray_line_lost = 0U;
+        return;
+    }
+
+    /* 主动角点窗口只保留灰度采样/诊断，不运行普通误差、SHARP、补偿和斜坡。 */
+    if ((corner_state == CORNER_STATE_ADVANCE) ||
+        (corner_state == CORNER_STATE_TURN_FAST) ||
+        (corner_state == CORNER_STATE_TURN_SLOW) ||
+        (corner_state == CORNER_STATE_POST_REACQUIRE) ||
+        (corner_state == CORNER_STATE_REACQUIRE_FAILED) ||
+        (corner_state == CORNER_STATE_ABORT_STOP)) {
+        gray_clear_outputs();
+        if (Flag_Stop != 0U) {
+            gray_curve_state = 0U;
+            gray_line_lost = 0U;
+        } else if (active_count == 8) {
+            gray_curve_state = 6U;
+            gray_line_lost = 2U;
+        } else if (active_count == 0) {
+            gray_curve_state = 5U;
+            /* Active corner white is expected and is not normal LINE_LOST. */
+            gray_line_lost = 0U;
+        } else {
+            gray_line_lost = 0U;
+        }
+        return;
+    }
 
     edge_active = ((sensor_mask & EDGE_SENSOR_MASK) != 0U) ? 1U : 0U;
     gray_edge_sensor_active = edge_active;
@@ -446,6 +867,7 @@ void Gray8_LineTrack(void)
 
     /*=== 丢线 ===*/
     if (active_count == 0) {
+        line_lost_count++;
         gray_clear_outputs();
         gray_curve_state      = 5;
         gray_curve_subzone    = 0;
@@ -533,18 +955,22 @@ void Gray8_LineTrack(void)
     /*--- 根据子区域+急弯分级选择参数 ---*/
     switch (subzone) {
         case 3:  /* SHARP */
-            if (gray_sharp_stage >= 2) {
-                /* SHARP_DEEP */
-                dyn_base    = SPEED_SHARP_DEEP;
-                gain_scale  = GAIN_SHARP_DEEP;
-                max_correct = MAX_CORRECT_SHARP_DEEP;
-                inner_min   = CURVE_INNER_MIN_DEEP;
-            } else {
-                /* SHARP_ENTRY */
-                dyn_base    = SPEED_SHARP_ENTRY;
-                gain_scale  = GAIN_SHARP_ENTRY;
-                max_correct = MAX_CORRECT_SHARP_ENTRY;
-                inner_min   = CURVE_INNER_MIN_ENTRY;
+            {
+                uint8_t is_dual = (gray_active_count == 2 &&
+                                   gray_track_active_span == 2) ? 1U : 0U;
+                if (gray_sharp_stage >= 2) {
+                    /* SHARP_DEEP */
+                    dyn_base    = is_dual ? SPEED_SHARP_DEEP_DUAL : SPEED_SHARP_DEEP;
+                    gain_scale  = GAIN_SHARP_DEEP;
+                    max_correct = MAX_CORRECT_SHARP_DEEP;
+                    inner_min   = CURVE_INNER_MIN_DEEP;
+                } else {
+                    /* SHARP_ENTRY */
+                    dyn_base    = is_dual ? SPEED_SHARP_ENTRY_DUAL : SPEED_SHARP_ENTRY;
+                    gain_scale  = GAIN_SHARP_ENTRY;
+                    max_correct = MAX_CORRECT_SHARP_ENTRY;
+                    inner_min   = CURVE_INNER_MIN_ENTRY;
+                }
             }
             is_sharp_slew = 1;
             break;
@@ -572,13 +998,99 @@ void Gray8_LineTrack(void)
             break;
     }
 
+    /* 弯后回中稳定窗口: CENTER限速至NEAR级别, 防刚压线全速冲过中心 */
+    if (post_turn_recovery != 0U && corner_state == CORNER_STATE_IDLE) {
+        post_turn_recovery_cycles++;
+        if (subzone == 0) {
+            post_turn_center_cnt++;
+            if (post_turn_center_cnt >= 4U) {
+                post_turn_recovery = 0U;
+            } else {
+                dyn_base = SPEED_NEAR_CENTER;  /* 限速 */
+            }
+        } else {
+            post_turn_center_cnt = 0U;
+        }
+        if (post_turn_recovery_cycles >= 40U) {  /* 200ms超时 */
+            post_turn_recovery = 0U;
+        }
+    }
+
     gray_dynamic_base_speed    = dyn_base;
     gray_correction_gain_scale = gain_scale;
 
-    /*--- P控制 ---*/
-    correction = GRAY_CORRECTION_POLARITY * gain_scale * GRAY_KP * (float)error_x10 / 10.0f;
+    /* 抗毛刺: 对连续误差做轻度指数滤波(75%当前+25%历史, ~5ms延迟) */
+    {
+        static int16_t filtered_error_x10 = 0;
+        static uint8_t filter_inited = 0U;
+        if (filter_inited == 0U || corner_state != CORNER_STATE_IDLE) {
+            filtered_error_x10 = error_x10;
+            filter_inited = 1U;
+        } else {
+            filtered_error_x10 = (int16_t)((3 * (int32_t)error_x10 +
+                                            1 * (int32_t)filtered_error_x10 + 2) / 4);
+        }
+        error_x10 = filtered_error_x10;
+    }
+
+    /*--- PD控制: P项 + D项阻尼 ---*/
+    correction = GRAY_CORRECTION_POLARITY * gain_scale * GRAY_KP_TRACK * (float)error_x10 / 10.0f;
+    {
+        static float prev_line_error = 0.0f;
+        static uint8_t dterm_inited = 0U;
+        float line_error_now = (float)error_x10 / 10.0f;
+        float error_delta;
+        float d_term;
+#define GRAY_KD_TRACK  3.0f
+#define GRAY_KD_MAX    10.0f
+        if (dterm_inited == 0U || corner_state != CORNER_STATE_IDLE) {
+            prev_line_error = line_error_now;
+            dterm_inited = 1U;
+        } else {
+            error_delta = line_error_now - prev_line_error;
+            if (error_delta > 5.0f) error_delta = 5.0f;
+            if (error_delta < -5.0f) error_delta = -5.0f;
+            d_term = GRAY_KD_TRACK * error_delta;
+            if (d_term > GRAY_KD_MAX) d_term = GRAY_KD_MAX;
+            if (d_term < -GRAY_KD_MAX) d_term = -GRAY_KD_MAX;
+            /* CENTER时P已归零, 抑制D尖峰避免短暂延续旧方向 */
+            if (subzone != 0U) {
+                correction += d_term;
+            }
+            prev_line_error = line_error_now;
+        }
+    }
     if (correction >  max_correct) correction =  max_correct;
     if (correction < -max_correct) correction = -max_correct;
+
+    /* 回中趋势阻尼: abs(error)非增大3周期→纠偏×80%(2周期软化进入) */
+    {
+        static float prev_abs_err_damp = 0.0f;
+        static uint8_t damp_active = 0U;
+        static uint8_t damp_confirm_cnt = 0U;
+        static uint8_t damp_ramp = 0U;
+        float line_err = (float)error_x10 / 10.0f;
+        float abs_err = (line_err >= 0.0f) ? line_err : -line_err;
+        uint8_t not_worsening = (abs_err <= prev_abs_err_damp) ? 1U : 0U;
+        if (not_worsening && abs_err >= 3.0f) {
+            damp_confirm_cnt++;
+            if (damp_confirm_cnt >= 3U && damp_active == 0U) {
+                damp_active = 1U;
+                damp_ramp = 1U;  /* 首周期90%, 次周期起80% */
+            }
+        } else if (abs_err > prev_abs_err_damp) {
+            /* 偏差重新扩大: 立即退出阻尼, 恢复100% */
+            damp_active = 0U;
+            damp_confirm_cnt = 0U;
+            damp_ramp = 0U;
+        }
+        if (damp_active != 0U && abs_err >= 3.0f) {
+            uint8_t ratio = (damp_ramp == 1U) ? 90U : 80U;
+            if (damp_ramp == 1U) damp_ramp = 0U;
+            correction = (float)((int32_t)(correction * (float)ratio + 0.5f)) / 100.0f;
+        }
+        prev_abs_err_damp = abs_err;
+    }
 
     /*--- 临时机械误差补偿 (仅左转增强) ---*/
     gray_correction_before_trim = correction;
@@ -628,8 +1140,222 @@ void Gray8_LineTrack(void)
     gray_raw_left_cmd  = left_speed;
     gray_raw_right_cmd = right_speed;
 
+#if SUB20_PROFILE
+    /* TRACK统一110%缩放: 等比例放大左右轮目标, 保持原转弯曲率 */
+    left_speed  = (float)((int32_t)(left_speed  * 110.0f + 0.5f)) / 100.0f;
+    right_speed = (float)((int32_t)(right_speed * 110.0f + 0.5f)) / 100.0f;
+#endif
+
+#if SUB20_PROFILE
+#define TRACK_STRAIGHT_CRUISE_ENABLE 0
+#if TRACK_STRAIGHT_CRUISE_ENABLE
+static uint8_t cruise_active = 0U;
+static int8_t  cruise_near_dir = 0;
+static uint8_t cruise_near_count = 0U;
+#endif
+#define TRACK_RETURN_DAMP_ENABLE 0
+#if TRACK_RETURN_DAMP_ENABLE
+static uint8_t return_damp_active = 0U;
+static int8_t  return_origin_side = 0;
+static uint8_t return_damp_prev_subzone = 0xFFU;
+static int8_t  return_damp_prev_side = 0;
+#endif
+    /* SUB20 CENTER_BOOST: 连续8周期精确CENTER后提升至~251mm/s */
+    {
+        static uint8_t center_stable = 0U;
+        uint8_t was_boosted = (center_stable >= 8U) ? 1U : 0U;
+
+        if (subzone == 0) {
+            if (center_stable < 8U) center_stable++;
+            if (center_stable >= 8U) {
+                float boosted_l = (float)((int32_t)(left_speed  * 225 + 100)) / 200.0f;
+                float boosted_r = (float)((int32_t)(right_speed * 225 + 100)) / 200.0f;
+#if TRACK_STRAIGHT_CRUISE_ENABLE
+                cruise_active = 1U;
+                cruise_near_dir = 0;
+                cruise_near_count = 0U;
+#endif
+                left_speed  = boosted_l;
+                right_speed = boosted_r;
+            }
+        } else {
+            center_stable = 0U;
+        }
+
+#if TRACK_STRAIGHT_CRUISE_ENABLE
+        /* 巡航状态下短暂NEAR: 外轮保持BOOST基速, 内轮最多降16 */
+        if (cruise_active != 0U) {
+            if (subzone >= 2 || edge_active || active_count == 0 ||
+                (corner_candidate_left || corner_candidate_right ||
+                 gray_corner_diag_candidate) || corner_state != CORNER_STATE_IDLE) {
+                cruise_active = 0U;
+            } else if (subzone == 1 && was_boosted == 0U) {
+                /* NEAR: 使用BOOST基速+微差速 */
+                float cruise_outer, cruise_inner, cruise_delta, raw_delta;
+                int8_t dir;
+                if (left_speed > right_speed) {
+                    cruise_outer = left_speed; cruise_inner = right_speed; dir = 1;
+                } else {
+                    cruise_outer = right_speed; cruise_inner = left_speed; dir = -1;
+                }
+                raw_delta = cruise_outer - cruise_inner;
+                cruise_delta = (raw_delta > 16.0f) ? 16.0f : raw_delta;
+                /* 外轮提升至BOOST水平(~251) */
+                cruise_outer = (float)((int32_t)(cruise_outer * 225 + 100)) / 200.0f;
+                cruise_inner = cruise_outer - cruise_delta;
+                if (left_speed > right_speed) {
+                    left_speed = cruise_outer; right_speed = cruise_inner;
+                } else {
+                    left_speed = cruise_inner; right_speed = cruise_outer;
+                }
+                /* NEAR同方向计数 */
+                if (dir == cruise_near_dir) {
+                    cruise_near_count++;
+                } else {
+                    cruise_near_dir = dir;
+                    cruise_near_count = 1U;
+                }
+                if (cruise_near_count >= 20U) {
+                    cruise_active = 0U;
+                }
+            } else if (subzone == 0) {
+                cruise_near_count = 0U;
+            }
+        }
+#endif
+    }
+#endif
+
+#if SUB20_PROFILE
+    /* SUB20 MEDIUM阻尼: 差速×75%, 外轮不变, 内轮抬高 (巡航时跳过) */
+    if (subzone == 2) {
+        float outer, inner, delta;
+        if (left_speed > right_speed) {
+            outer = left_speed; inner = right_speed;
+        } else {
+            outer = right_speed; inner = left_speed;
+        }
+        delta = outer - inner;
+        delta = (float)((int32_t)(delta * 75.0f + 0.5f)) / 100.0f;
+        inner = outer - delta;
+        if (left_speed > right_speed) {
+            left_speed = outer; right_speed = inner;
+        } else {
+            left_speed = inner; right_speed = outer;
+        }
+    }
+    /* SUB20 NEAR阻尼: 差速×85%, 外轮不变, 内轮抬高 */
+    if (subzone == 1) {
+        float outer, inner, delta;
+        if (left_speed > right_speed) {
+            outer = left_speed; inner = right_speed;
+        } else {
+            outer = right_speed; inner = left_speed;
+        }
+        delta = outer - inner;
+        delta = (float)((int32_t)(delta * 85.0f + 0.5f)) / 100.0f;
+        inner = outer - delta;
+        if (left_speed > right_speed) {
+            left_speed = outer; right_speed = inner;
+        } else {
+            left_speed = inner; right_speed = outer;
+        }
+    }
+#endif
+
+#if SUB20_PROFILE && TRACK_RETURN_DAMP_ENABLE
+    /* E4回中阻尼: MEDIUM→同侧NEAR时激活, 差速上限12, 制动横摆 */
+    {
+        static uint8_t rda_center_cnt = 0U;
+        int8_t cur_side;
+        if (error_x10 > 0) cur_side = 1;
+        else if (error_x10 < 0) cur_side = -1;
+        else cur_side = 0;
+
+        /* 非TRACK或紧急状态立即退出 */
+        if (subzone >= 2 || active_count == 0 || edge_active ||
+            (corner_candidate_left || corner_candidate_right ||
+             gray_corner_diag_candidate) || corner_state != CORNER_STATE_IDLE) {
+            return_damp_active = 0U;
+            rda_center_cnt = 0U;
+        }
+        /* 进入: 上一周期MEDIUM → 当前NEAR, 同侧 */
+        else if (return_damp_active == 0U &&
+                 return_damp_prev_subzone == 2U && subzone == 1U &&
+                 cur_side == return_damp_prev_side && cur_side != 0) {
+            return_damp_active = 1U;
+            return_origin_side = cur_side;
+            rda_center_cnt = 0U;
+        }
+        /* 跨中心到相反侧NEAR: 退出阻尼, 恢复正确方向+巡航上限28制动 */
+        else if (return_damp_active != 0U && subzone == 1U &&
+                 cur_side != 0 && cur_side != return_origin_side) {
+            return_damp_active = 0U;
+            rda_center_cnt = 0U;
+        }
+        /* CENTER×8清除 */
+        else if (return_damp_active != 0U && subzone == 0U) {
+            rda_center_cnt++;
+            if (rda_center_cnt >= 8U) {
+                return_damp_active = 0U;
+                rda_center_cnt = 0U;
+            }
+        }
+
+        /* 回中阻尼生效: 同侧NEAR状态下限制差速≤12(仅同侧) */
+        if (return_damp_active != 0U && subzone == 1U && cur_side == return_origin_side) {
+            float outer, inner, delta;
+            if (left_speed > right_speed) {
+                outer = left_speed; inner = right_speed;
+            } else {
+                outer = right_speed; inner = left_speed;
+            }
+            delta = outer - inner;
+            if (delta > 12.0f) delta = 12.0f;
+            inner = outer - delta;
+            if (left_speed > right_speed) {
+                left_speed = outer; right_speed = inner;
+            } else {
+                left_speed = inner; right_speed = outer;
+            }
+        }
+
+        /* 更新历史 */
+        return_damp_prev_subzone = subzone;
+        return_damp_prev_side = cur_side;
+    }
+#endif
+
     /*--- 斜坡限制 (所有正常循迹状态统一经过) ---*/
     gray_slew_limit(left_speed, right_speed, is_sharp_slew);
+
+    /* CENTER: 进入首周期强制消除旧差速, 持续CENTER正常catchup */
+    {
+        static uint8_t prev_subzone_cu = 0xFFU;
+        if (subzone == 0) {
+            float delta = gray_track_right_cmd - gray_track_left_cmd;
+            float common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
+            if (prev_subzone_cu != 0U) {
+                /* 刚从非CENTER进入: 立即归零 */
+                gray_track_left_cmd  = common;
+                gray_track_right_cmd = common;
+            } else {
+                /* 持续CENTER: 正常catchup */
+                float max_step = 10.0f;
+                if (delta > max_step) {
+                    gray_track_left_cmd  = common - 0.5f * max_step;
+                    gray_track_right_cmd = common + 0.5f * max_step;
+                } else if (delta < -max_step) {
+                    gray_track_left_cmd  = common + 0.5f * max_step;
+                    gray_track_right_cmd = common - 0.5f * max_step;
+                } else {
+                    gray_track_left_cmd  = common;
+                    gray_track_right_cmd = common;
+                }
+            }
+        }
+        prev_subzone_cu = subzone;
+    }
 
     /*--- 输出 ---*/
     MotorA.Target_Encoder = gray_track_left_cmd  * 0.001f;
