@@ -233,6 +233,11 @@ static float    prev_right_cmd      = 0.0f;
 #define GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE       1
 #define MEDIUM_EXIT_NEAR_COMMON_RISE_PER_CYCLE     2.0f
 
+/* 普通NEAR→CENTER轻阻尼: 反向3mm/s×2周期, 抑制小幅度过冲 */
+#define GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE        1
+#define NORMAL_NEAR_CENTER_DAMP_CORRECTION       3.0f
+#define NORMAL_NEAR_CENTER_DAMP_CYCLES               2U
+
 #define GRAY_CORRECTION_POLARITY  (1.0f)
 
 /* 临时机械误差补偿 (新底盘到位后关闭)
@@ -748,6 +753,14 @@ static uint8_t  near_ramp_active = 0U;
 static float    near_ramp_common = 0.0f;
 #endif
 
+#if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
+static uint8_t  ord_damp_active = 0U;
+static uint8_t  ord_damp_cycle = 0U;
+static int8_t   ord_damp_side = 0;
+static float    ord_damp_entry_common = 0.0f;
+static uint8_t  ord_damp_need_requalify = 0U;  /* 需经NEAR才能重触发 */
+#endif
+
 static void gray_slew_limit(float raw_l, float raw_r, uint8_t is_sharp)
 {
     float slew_down = is_sharp ? SLEW_DOWN_SHARP : SLEW_DOWN_NORMAL;
@@ -1068,6 +1081,33 @@ void Gray8_LineTrack(void)
     }
 #endif
 
+#if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
+    /* 普通NEAR→CENTER轻阻尼: 保持进入速度, 最多2周期 */
+    {
+        static uint8_t prev_subzone_ord = 0U;
+        int8_t cur_side_ord = (error_x10 > 0) ? 1 : ((error_x10 < 0) ? -1 : 0);
+        /* 重触发资格: 必须经过NEAR */
+        if (subzone == 1U) ord_damp_need_requalify = 0U;
+        /* 触发: 普通NEAR→CENTER, 非MEDIUM恢复链 */
+        if (prev_subzone_ord == 1U && subzone == 0U &&
+            ord_damp_need_requalify == 0U &&
+            med_exit_damp_active == 0U && center_brake_active == 0U &&
+            ord_damp_active == 0U && cur_side_ord != 0) {
+            ord_damp_active = 1U;
+            ord_damp_cycle = 0U;
+            ord_damp_side = cur_side_ord;
+            ord_damp_entry_common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
+            ord_damp_need_requalify = 1U;
+        }
+        /* 激活期间限速 */
+        if (ord_damp_active != 0U && subzone == 0U) {
+            if (dyn_base > ord_damp_entry_common)
+                dyn_base = ord_damp_entry_common;
+        }
+        prev_subzone_ord = subzone;
+    }
+#endif
+
 #if GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE
     /* MEDIUM退出同侧NEAR共同速度缓升: 每周期最多+2mm/s */
     {
@@ -1207,6 +1247,26 @@ void Gray8_LineTrack(void)
             (gray_corner_diag_candidate || corner_candidate_left || corner_candidate_right)) {
             center_brake_active = 0U;
         }
+    }
+#endif
+
+#if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
+    /* 普通NEAR→CENTER轻阻尼: 反向3mm/s×2周期 */
+    if (ord_damp_active != 0U && subzone == 0U) {
+        correction = (float)(-(int32_t)ord_damp_side) *
+                     NORMAL_NEAR_CENTER_DAMP_CORRECTION;
+        ord_damp_cycle++;
+        if (ord_damp_cycle >= NORMAL_NEAR_CENTER_DAMP_CYCLES ||
+            corner_state != CORNER_STATE_IDLE || edge_active != 0U ||
+            gray_line_lost != 0U ||
+            (gray_corner_diag_candidate || corner_candidate_left || corner_candidate_right)) {
+            ord_damp_active = 0U;
+        }
+    }
+    /* 复位: 离开CENTER、STOP、丢线、REACQUIRE */
+    if (ord_damp_active != 0U && (subzone != 0U || corner_state != CORNER_STATE_IDLE ||
+        gray_line_lost != 0U || post_turn_recovery != 0U)) {
+        ord_damp_active = 0U;
     }
 #endif
 
@@ -1557,6 +1617,9 @@ static int8_t  return_damp_prev_side = 0;
         static uint8_t prev_subzone_cu = 0xFFU;
 #if GRAY_MEDIUM_EXIT_CENTER_BRAKE_ENABLE
         if (center_brake_active != 0U) goto skip_center_catchup;
+#endif
+#if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
+        if (ord_damp_active != 0U) goto skip_center_catchup;
 #endif
         if (subzone == 0) {
             float delta = gray_track_right_cmd - gray_track_left_cmd;
