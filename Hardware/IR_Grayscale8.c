@@ -178,7 +178,7 @@ static float    prev_right_cmd      = 0.0f;
 /* 急弯分级最大修正量 */
 #define MAX_CORRECT_CENTER        25.0f
 #define MAX_CORRECT_NEAR_CENTER   18.0f
-#define MAX_CORRECT_MEDIUM        45.0f
+#define MAX_CORRECT_MEDIUM        38.0f
 #define MAX_CORRECT_SHARP_ENTRY   56.0f
 #define MAX_CORRECT_SHARP_DEEP    73.0f
 
