@@ -32,6 +32,7 @@
 #include "board.h"
 #include "IR_Grayscale8.h"
 #include "mpu6050.h"
+#include "relay.h"
 
 /* 灰度独立验证模式: 1=仅验证灰度(跳过主循环), 0=正常运行 */
 #define GRAY8_VERIFY_ONLY 0
@@ -63,6 +64,7 @@ int main(void)
 #endif
 
     Gray8_Init();  // 初始化八路灰度CD4051通道选择 (必须在__enable_irq之前)
+    Relay_Init();  // 继电器/电磁铁PA26按键+PA27输出
 
 #if INPUT_DIAG_ONLY
     /* 输入诊断模式: 从始至终只启用 TIMG0 */
@@ -142,6 +144,7 @@ int main(void)
         TIMER0_PollService();
         oled_show();         //  OLED显示函数
         TIMER0_PollService();
+        Relay_ButtonTask();  //  电磁铁按键检测
         APP_Show();          //  APP显示函数
         TIMER0_PollService();
     }
