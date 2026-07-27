@@ -229,9 +229,9 @@ static float    prev_right_cmd      = 0.0f;
 #define MEDIUM_EXIT_CENTER_BRAKE_CYCLES            4U
 #define MEDIUM_EXIT_CENTER_BRAKE_CORRECTION        6.0f
 
-/* MEDIUM退出同侧NEAR共同速度缓升: 限制共同目标每周期最多+2mm/s */
-#define GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE       1
-#define MEDIUM_EXIT_NEAR_COMMON_RISE_PER_CYCLE     2.0f
+/* 严重分区减轻时统一共同速度上升包络: SHARP/MEDIUM→轻区每周期最多+2mm/s */
+#define GRAY_SEVERE_RECOVERY_SLEW_ENABLE       1
+#define SEVERE_RECOVERY_COMMON_RISE_STEP      2.0f
 
 /* 普通NEAR→CENTER轻阻尼: 反向3mm/s×2周期, 抑制小幅度过冲 */
 #define GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE        1
@@ -748,7 +748,7 @@ static int8_t   center_brake_side = 0;
 static float    center_brake_entry_common = 0.0f;
 #endif
 
-#if GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE
+#if GRAY_SEVERE_RECOVERY_SLEW_ENABLE
 static uint8_t  near_ramp_active = 0U;
 static float    near_ramp_common = 0.0f;
 #endif
@@ -1108,30 +1108,42 @@ void Gray8_LineTrack(void)
     }
 #endif
 
-#if GRAY_MEDIUM_EXIT_NEAR_SPEED_RAMP_ENABLE
-    /* MEDIUM退出同侧NEAR共同速度缓升: 每周期最多+2mm/s */
+#if GRAY_SEVERE_RECOVERY_SLEW_ENABLE
+    /* 严重分区减轻时统一共同速度上升包络: SHARP/MEDIUM→轻区每周期最多+2 */
     {
+        static uint8_t prev_subzone_ramp = 0U;
         float entry_common = 0.5f * (gray_track_left_cmd + gray_track_right_cmd);
-        /* 激活: MEDIUM→同侧NEAR, 且阻尼活跃 */
-        if (subzone == 1U && med_exit_damp_active != 0U && near_ramp_active == 0U) {
+        /* 激活: 分区严重程度下降(SHARP→MEDIUM, SHARP→NEAR, MEDIUM→NEAR) */
+        if (subzone < prev_subzone_ramp && subzone > 0U &&
+            near_ramp_active == 0U && corner_state == CORNER_STATE_IDLE) {
             near_ramp_active = 1U;
             near_ramp_common = entry_common;
-            if (near_ramp_common < (float)SPEED_MEDIUM)
+            /* 初值不低于当前分区基础速度, 防止从极低速起步 */
+            if (subzone == 1U && near_ramp_common < (float)SPEED_MEDIUM)
                 near_ramp_common = (float)SPEED_MEDIUM;
+            else if (subzone == 2U && near_ramp_common < (float)SPEED_SHARP_ENTRY)
+                near_ramp_common = (float)SPEED_SHARP_ENTRY;
         }
         /* 更新或清除 */
         if (near_ramp_active != 0U) {
-            if (subzone == 1U && med_exit_damp_active != 0U &&
-                corner_state == CORNER_STATE_IDLE) {
-                near_ramp_common += MEDIUM_EXIT_NEAR_COMMON_RISE_PER_CYCLE;
-                if (near_ramp_common > (float)SPEED_NEAR_CENTER)
-                    near_ramp_common = (float)SPEED_NEAR_CENTER;
+            if (subzone > 0U && corner_state == CORNER_STATE_IDLE &&
+                edge_active == 0U && gray_line_lost == 0U &&
+                !(gray_corner_diag_candidate || corner_candidate_left || corner_candidate_right) &&
+                post_turn_recovery == 0U) {
+                float desired = (float)((subzone == 1U) ? SPEED_NEAR_CENTER :
+                                       (subzone == 2U) ? SPEED_MEDIUM : SPEED_SHARP_ENTRY);
+                /* 只限制上升, 下降立即生效 */
+                if (near_ramp_common < desired)
+                    near_ramp_common += SEVERE_RECOVERY_COMMON_RISE_STEP;
+                else
+                    near_ramp_common = desired;
                 if (dyn_base > near_ramp_common)
                     dyn_base = near_ramp_common;
             } else {
                 near_ramp_active = 0U;
             }
         }
+        prev_subzone_ramp = subzone;
     }
 #endif
 
