@@ -64,7 +64,6 @@ int main(void)
 #endif
 
     Gray8_Init();  // 初始化八路灰度CD4051通道选择 (必须在__enable_irq之前)
-    Relay_Init();  // 继电器/电磁铁PA26按键+PA27输出
 
 #if INPUT_DIAG_ONLY
     /* 输入诊断模式: 从始至终只启用 TIMG0 */
@@ -131,6 +130,7 @@ int main(void)
 #else
     OLED_Init();  // 初始化OLED显示屏
     MPU6050_DiagInit();  // PA11/PA10独立软件I2C, 仅用于静态诊断
+    Relay_Init();  // 继电器/电磁铁 PA26+PB14 (SysConfig后再初始化避免被覆盖)
     /* ===== 正常主循环 ===== */
     while (1)
     {
