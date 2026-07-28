@@ -151,13 +151,13 @@ static float    prev_right_cmd      = 0.0f;
 #define SUBZONE_MEDIUM_THRESH     55
 
 /* 各子区域速度和增益 */
-#define SPEED_CENTER              203.0f
-#define SPEED_NEAR_CENTER         185.0f
-#define SPEED_MEDIUM              90.0f
+#define SPEED_CENTER              223.0f  /* 203×1.10 */
+#define SPEED_NEAR_CENTER         200.0f  /* 185×1.08 */
+#define SPEED_MEDIUM              94.0f   /*  90×1.04 */
 
 /* 稳定直线巡航: 仅CENTER持续稳定时提速, 不改变底速 */
 #define STRAIGHT_CRUISE_ENABLE              1
-#define SPEED_STRAIGHT_CRUISE          220.0f
+#define SPEED_STRAIGHT_CRUISE          242.0f  /* 220×1.10 */
 #define STRAIGHT_CRUISE_CONFIRM_CYCLES     12U
 #define STRAIGHT_CRUISE_MAX_ERROR_X10       5
 #define SPEED_REACQUIRE           70.0f
