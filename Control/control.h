@@ -97,7 +97,7 @@ extern volatile int Run_Mode;
 #define SUB20_PROFILE 0
 
 /* 角点确认后的直行前移参数；距离按5 mm步进调整。 */
-#define CORNER_ADVANCE_DISTANCE_MM 236.0f  /* 大底盘+80mm */
+#define CORNER_ADVANCE_DISTANCE_MM 256.0f  /* 大底盘+100mm */
 #define CORNER_ADVANCE_SPEED_MM_S  150.0f
 #define CORNER_ADVANCE_TIMEOUT_MS  2400U
 #define CORNER_REACQUIRE_SPEED_MM_S 77.0f
