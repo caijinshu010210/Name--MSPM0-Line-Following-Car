@@ -153,7 +153,7 @@ static float    prev_right_cmd      = 0.0f;
 /* 各子区域速度和增益 */
 #define SPEED_CENTER              232.0f  /* 223×1.04 */
 #define SPEED_NEAR_CENTER         206.0f  /* 200×1.03 */
-#define SPEED_MEDIUM              94.0f   /*  90×1.04 */
+#define SPEED_MEDIUM              140.0f  /* 94→140, 缩小与NEAR断层 */
 
 /* 稳定直线巡航: 仅CENTER持续稳定时提速, 不改变底速 */
 #define STRAIGHT_CRUISE_ENABLE              1
