@@ -1081,6 +1081,22 @@ void Gray8_LineTrack(void)
     }
 #endif
 
+    /* CENTER退出迟滞: 连续NEAR不足5周期(25ms)时保持CENTER速度 */
+    {
+        static uint8_t center_exit_cnt = 0U;
+        if (subzone == 0U) {
+            center_exit_cnt = 0U;  /* 回到CENTER:清零 */
+        } else if (subzone == 1U) {
+            center_exit_cnt++;      /* 连续NEAR计数 */
+            if (center_exit_cnt < 5U) {
+                dyn_base = SPEED_CENTER; /* 保持CENTER速度, 纠偏仍用NEAR参数 */
+            }
+        } else {
+            /* subzone>=2: MEDIUM/SHARP立即响应 */
+            center_exit_cnt = 0U;
+        }
+    }
+
 #if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
     /* 普通NEAR→CENTER轻阻尼: 保持进入速度, 最多2周期 */
     {
