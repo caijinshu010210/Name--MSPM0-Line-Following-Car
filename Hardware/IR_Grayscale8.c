@@ -166,7 +166,7 @@ static float    prev_right_cmd      = 0.0f;
 #define SPEED_SHARP_ENTRY         86.0f   /* 外侧单传感器(X2/X7单路) */
 #define SPEED_SHARP_DEEP          88.0f   /* 外侧单传感器持续 */
 #define SPEED_SHARP_ENTRY_DUAL    110.0f  /* 94→110, 提高慢轮下限 */
-#define SPEED_SHARP_DEEP_DUAL     96.0f   /* 双传感器持续 */
+#define SPEED_SHARP_DEEP_DUAL     110.0f  /* 96→110, 消除ENTRY→DEEP降速 */
 
 /* 急弯分级增益 */
 #define GAIN_CENTER               1.0f
