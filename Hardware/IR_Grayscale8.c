@@ -1001,6 +1001,23 @@ void Gray8_LineTrack(void)
     }
     gray_curve_subzone = subzone;
 
+    /* CENTER退出迟滞: 连续NEAR不足5采样(25ms)时保持CENTER */
+    {
+        static uint8_t center_exit_cnt = 0U;
+        if (subzone == 0U) {
+            center_exit_cnt = 0U;
+        } else if (subzone == 1U) {
+            if (center_exit_cnt < 5U) {
+                center_exit_cnt++;
+                subzone = 0U;  /* 保持CENTER, 延迟切换到NEAR */
+            }
+            /* cnt>=5: subzone保持1(NEAR), 正常退出 */
+        } else {
+            /* MEDIUM/SHARP: 立即响应 */
+            center_exit_cnt = 0U;
+        }
+    }
+
     /*--- 曲线状态分类 ---*/
     if (abs_error >= CURVE_SHARP_THRESH || edge_active) {
         target_curve = 4;
@@ -1080,22 +1097,6 @@ void Gray8_LineTrack(void)
             dyn_base = center_brake_entry_common;
     }
 #endif
-
-    /* CENTER退出迟滞: 连续NEAR不足5周期(25ms)时保持CENTER速度 */
-    {
-        static uint8_t center_exit_cnt = 0U;
-        if (subzone == 0U) {
-            center_exit_cnt = 0U;  /* 回到CENTER:清零 */
-        } else if (subzone == 1U) {
-            center_exit_cnt++;      /* 连续NEAR计数 */
-            if (center_exit_cnt < 5U) {
-                dyn_base = SPEED_CENTER; /* 保持CENTER速度, 纠偏仍用NEAR参数 */
-            }
-        } else {
-            /* subzone>=2: MEDIUM/SHARP立即响应 */
-            center_exit_cnt = 0U;
-        }
-    }
 
 #if GRAY_NORMAL_NEAR_CENTER_DAMP_ENABLE
     /* 普通NEAR→CENTER轻阻尼: 保持进入速度, 最多2周期 */
