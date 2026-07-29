@@ -1723,6 +1723,7 @@ skip_center_catchup: ;
 #define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
 #define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
+#define OVAL_OUTER_EXIT_SAMPLES  6U  /* 30ms/5ms, 最高档退出确认 */
 
 void Gray8_OvalTrack(void)
 {
@@ -1737,6 +1738,8 @@ void Gray8_OvalTrack(void)
     static uint8_t dterm_inited = 0U;
     static uint32_t prev_sample_seq = 0U;
     static uint16_t lost_cycles = 0U;
+    static uint8_t  outer_band_active   = 0U;
+    static uint8_t  outer_band_exit_cnt = 0U;
     uint8_t i;
 
     /* 读取传感器 */
@@ -1764,6 +1767,8 @@ void Gray8_OvalTrack(void)
             MotorB.Target_Encoder = 0.0f;
             prev_error = 0.0f;
             dterm_inited = 0U;
+            outer_band_active   = 0U;
+            outer_band_exit_cnt = 0U;
             return;
         }
         /* 短时丢线: 降速, 保持最后方向 */
@@ -1796,21 +1801,38 @@ void Gray8_OvalTrack(void)
     if (correction >  OVAL_MAX_CORRECTION) correction =  OVAL_MAX_CORRECTION;
     if (correction < -OVAL_MAX_CORRECTION) correction = -OVAL_MAX_CORRECTION;
 
-    /* 速度斜坡: 按|error_x10|分档选基速 */
+    /* 速度斜坡: 按|error_x10|分档, 最高档含退出确认防抖 */
     {
         float target;
         if (active_count == 0U) {
             target = OVAL_LOST_SPEED;
+            outer_band_active   = 0U;
+            outer_band_exit_cnt = 0U;
         } else {
             int16_t abs_error = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
-            if (abs_error <= 10) {
+            uint8_t use_outer = 0U;
+
+            if (abs_error > 50) {
+                use_outer = 1U;
+                outer_band_active   = 1U;
+                outer_band_exit_cnt = 0U;
+            } else if (outer_band_active != 0U) {
+                outer_band_exit_cnt++;
+                if (outer_band_exit_cnt >= OVAL_OUTER_EXIT_SAMPLES) {
+                    outer_band_active = 0U;
+                } else {
+                    use_outer = 1U;
+                }
+            }
+
+            if (use_outer != 0U) {
+                target = 130.0f;
+            } else if (abs_error <= 10) {
                 target = 210.0f;
             } else if (abs_error <= 30) {
                 target = 190.0f;
-            } else if (abs_error <= 50) {
-                target = 165.0f;
             } else {
-                target = 130.0f;
+                target = 165.0f;
             }
         }
         if (current_speed < target) {
