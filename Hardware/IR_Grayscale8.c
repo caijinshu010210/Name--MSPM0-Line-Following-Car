@@ -1810,7 +1810,7 @@ void Gray8_OvalTrack(void)
             } else if (abs_error <= 50) {
                 target = 165.0f;
             } else {
-                target = 140.0f;
+                target = 130.0f;
             }
         }
         if (current_speed < target) {
