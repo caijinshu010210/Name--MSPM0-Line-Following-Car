@@ -375,7 +375,7 @@ void TIMER_0_INST_IRQHandler(void) {
             if (Run_Mode == 0) {
                 Get_RC();               // APP遥控模式
             } else if (Run_Mode == 2) {
-                Gray8_OvalTrack();      // H题椭圆连续PD循迹
+                Gray8_OvalTrack_V2();      // V2连续插值; 切回V1改为Gray8_OvalTrack()
             } else if (Run_Mode == 1) {
                 corner_event_count_before = gray_corner_diag_event_count;
                 Gray8_LineTrack();      // 八路灰度循迹 (替代旧 IRDM_line_inspection)

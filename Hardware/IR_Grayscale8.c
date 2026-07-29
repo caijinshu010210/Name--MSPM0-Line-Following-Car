@@ -24,6 +24,7 @@
 #include "IR_Grayscale8.h"
 #include "board.h"
 #include "control.h"
+#include <math.h>
 
 /*==========================================================================
  * 全局数据
@@ -1873,6 +1874,232 @@ void Gray8_OvalTrack(void)
     gray_track_right_cmd  = right_target;
     gray_track_correction = correction;
     gray_dynamic_base_speed = current_speed;
+    gray_line_lost = (active_count == 0U) ? 1U : 0U;
+    gray_curve_subzone = 0;
+}
+
+/*==========================================================================
+ * V2: 连续插值基速 + 非对称slew + 圈内统计
+ * 锚点: |error|=0→220, 20→200, 40→165, ≥60→130
+ * slew: 降速≤15/样本, 升速≤5/样本
+ *==========================================================================*/
+static float oval_v2_sqrtf(float x)
+{
+    float y = x;
+    if (x <= 0.0f) return 0.0f;
+    y = (y + x / y) * 0.5f;
+    y = (y + x / y) * 0.5f;
+    y = (y + x / y) * 0.5f;
+    return y;
+}
+
+void Gray8_OvalTrack_V2(void)
+{
+    uint8_t buf[8];
+    int32_t weighted_sum = 0;
+    int32_t active_count = 0;
+    int16_t error_x10 = 0;
+    float   correction, d_term;
+    float   left_target, right_target;
+    static float  prev_error  = 0.0f;
+    static float  base_cmd    = 0.0f;
+    static uint8_t dterm_inited = 0U;
+    static uint32_t prev_sample_seq = 0U;
+    static uint16_t lost_cycles = 0U;
+    static uint8_t  v2_was_stopped = 1U;
+    uint8_t i;
+
+    /*--- 圈内统计 (停车后一次性输出) ---*/
+    static float    stat_sq_sum    = 0.0f;   /* Σ(error²)   */
+    static uint32_t stat_samples   = 0U;
+    static float    stat_max_err   = 0.0f;
+    static int8_t   stat_prev_sign = 0;
+    static uint32_t stat_flips     = 0U;
+    static uint32_t stat_x1x8      = 0U;
+    static uint32_t stat_lost      = 0U;
+    static uint32_t stat_clip      = 0U;
+
+    /* 重新初始化 (首次调用 / 超时停车后) */
+    if (v2_was_stopped != 0U) {
+        v2_was_stopped  = 0U;
+        base_cmd        = 0.0f;
+        prev_error      = 0.0f;
+        dterm_inited    = 0U;
+        prev_sample_seq = 0U;
+        lost_cycles     = 0U;
+        stat_sq_sum     = 0.0f;
+        stat_samples    = 0U;
+        stat_max_err    = 0.0f;
+        stat_prev_sign  = 0;
+        stat_flips      = 0U;
+        stat_x1x8       = 0U;
+        stat_lost       = 0U;
+        stat_clip       = 0U;
+    }
+
+    /* 读取传感器 */
+    Gray8_ReadAll(buf);
+
+    /* 计算加权误差 */
+    for (i = 0; i < 8; i++) {
+        if (buf[i] != 0U) {
+            gray_line[i] = buf[i];
+            weighted_sum += gray_weights[i];
+            active_count++;
+        } else {
+            gray_line[i] = 0U;
+        }
+    }
+    gray_active_count = active_count;
+
+    /* 丢线处理 */
+    if (active_count == 0U) {
+        lost_cycles++;
+        stat_lost++;
+        if (lost_cycles > OVAL_LOST_CYCLES) {
+            /* 超时停车: 输出圈内统计 */
+            if (stat_samples > 0U) {
+                float rms = oval_v2_sqrtf(stat_sq_sum / (float)stat_samples);
+                printf("{S%d:%d:%d:%d:%d:%d}$\r\n",
+                    (int)(rms * 10.0f),
+                    (int)(stat_max_err * 10.0f),
+                    (int)stat_flips,
+                    (int)stat_x1x8,
+                    (int)stat_lost,
+                    (int)stat_clip);
+            }
+            /* 停车 */
+            base_cmd = 0.0f;
+            MotorA.Target_Encoder = 0.0f;
+            MotorB.Target_Encoder = 0.0f;
+            gray_track_left_cmd   = 0.0f;
+            gray_track_right_cmd  = 0.0f;
+            gray_track_correction = 0.0f;
+            gray_dynamic_base_speed = 0.0f;
+            gray_line_lost = 1U;
+            gray_curve_subzone = 0;
+            v2_was_stopped = 1U;
+            return;
+        }
+        /* 短时丢线 */
+        error_x10 = prev_error > 0 ? 70 : -70;
+    } else {
+        lost_cycles = 0U;
+        error_x10 = (int16_t)(weighted_sum * 10 / active_count);
+        prev_error = (float)error_x10;
+    }
+
+    /* 仅在新样本到达时计算D项 */
+    d_term = 0.0f;
+    if (sensor_frame.sample_seq != prev_sample_seq && active_count > 0U) {
+        float line_error_now = (float)error_x10 / 10.0f;
+        if (dterm_inited == 0U) {
+            dterm_inited = 1U;
+        } else {
+            float error_delta = line_error_now - (prev_error / 10.0f);
+            if (error_delta > 5.0f)  error_delta = 5.0f;
+            if (error_delta < -5.0f) error_delta = -5.0f;
+            d_term = OVAL_KD * error_delta;
+            if (d_term > 30.0f)  d_term = 30.0f;
+            if (d_term < -30.0f) d_term = -30.0f;
+        }
+        prev_sample_seq = sensor_frame.sample_seq;
+    }
+
+    /* PD */
+    correction = OVAL_KP * (float)error_x10 / 10.0f + d_term;
+    if (correction >  OVAL_MAX_CORRECTION) {
+        stat_clip++;
+        correction =  OVAL_MAX_CORRECTION;
+    }
+    if (correction < -OVAL_MAX_CORRECTION) {
+        stat_clip++;
+        correction = -OVAL_MAX_CORRECTION;
+    }
+
+    /*--- 圈内统计 (仅有效样本) ---*/
+    if (active_count > 0U) {
+        float line_err = (float)error_x10 / 10.0f;
+        float abs_err = (line_err >= 0.0f) ? line_err : -line_err;
+        stat_sq_sum  += line_err * line_err;
+        stat_samples++;
+        if (abs_err > stat_max_err) stat_max_err = abs_err;
+
+        /* 误差符号翻转检测 */
+        int8_t cur_sign;
+        if (error_x10 > 0)       cur_sign = 1;
+        else if (error_x10 < 0)  cur_sign = -1;
+        else                     cur_sign = 0;
+        if (stat_prev_sign != 0 && cur_sign != 0 &&
+            cur_sign != stat_prev_sign) {
+            stat_flips++;
+        }
+        if (cur_sign != 0) stat_prev_sign = cur_sign;
+
+        /* 单X1/X8计数 */
+        if (active_count == 1U) {
+            if (gray_line[0] != 0U || gray_line[7] != 0U) {
+                stat_x1x8++;
+            }
+        }
+    }
+
+    /*--- 连续插值基速 ---*/
+    {
+        float base_desired;
+        if (active_count == 0U) {
+            base_desired = OVAL_LOST_SPEED;
+            base_cmd     = 0.0f;
+        } else {
+            int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            float abs_err = (float)abs_x10 / 10.0f;
+
+            /* 四锚点线性插值: 0→220, 2→200, 4→165, ≥6→130 */
+            if (abs_err >= 6.0f) {
+                base_desired = 130.0f;
+            } else if (abs_err >= 4.0f) {
+                base_desired = 165.0f + (130.0f - 165.0f) * (abs_err - 4.0f) / 2.0f;
+            } else if (abs_err >= 2.0f) {
+                base_desired = 200.0f + (165.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
+            } else {
+                base_desired = 220.0f + (200.0f - 220.0f) * abs_err / 2.0f;
+            }
+
+            /* 非对称slew: 降速≤15/样本, 升速≤5/样本 */
+            if (base_desired < base_cmd) {
+                float delta = base_cmd - base_desired;
+                if (delta > 15.0f) delta = 15.0f;
+                base_cmd -= delta;
+            } else {
+                float delta = base_desired - base_cmd;
+                if (delta > 5.0f) delta = 5.0f;
+                base_cmd += delta;
+            }
+        }
+    }
+
+    /*--- 左右轮目标 ---*/
+    left_target  = base_cmd + correction;
+    right_target = base_cmd - correction;
+    if (left_target  < 0.0f) left_target  = 0.0f;
+    if (right_target < 0.0f) right_target = 0.0f;
+
+    /* 极限单边外轮增强 */
+    if (active_count == 1U) {
+        if (gray_line[7] != 0U) {
+            left_target += OVAL_EXTREME_OUTER_BOOST;
+        } else if (gray_line[0] != 0U) {
+            right_target += OVAL_EXTREME_OUTER_BOOST;
+        }
+    }
+
+    /* 电机赋值 */
+    MotorA.Target_Encoder = left_target  * 0.001f;
+    MotorB.Target_Encoder = right_target * 0.001f;
+    gray_track_left_cmd   = left_target;
+    gray_track_right_cmd  = right_target;
+    gray_track_correction = correction;
+    gray_dynamic_base_speed = base_cmd;
     gray_line_lost = (active_count == 0U) ? 1U : 0U;
     gray_curve_subzone = 0;
 }
