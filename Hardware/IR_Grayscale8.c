@@ -1822,14 +1822,14 @@ void Gray8_OvalTrack(void)
         }
     }
 
-    /* 左右轮目标 (沿用已验证的电机映射: MotorB=左轮, MotorA=右轮) */
+    /* 左右轮目标 (与TRACK模式一致: MotorA=左轮, MotorB=右轮) */
     left_target  = current_speed + correction;
     right_target = current_speed - correction;
     if (left_target  < 0.0f) left_target  = 0.0f;
     if (right_target < 0.0f) right_target = 0.0f;
 
-    MotorB.Target_Encoder = left_target  * 0.001f;
-    MotorA.Target_Encoder = right_target * 0.001f;
+    MotorA.Target_Encoder = left_target  * 0.001f;
+    MotorB.Target_Encoder = right_target * 0.001f;
     gray_track_left_cmd   = left_target;
     gray_track_right_cmd  = right_target;
     gray_track_correction = correction;

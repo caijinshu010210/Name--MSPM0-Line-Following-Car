@@ -39,32 +39,32 @@ void oled_show(void) {
     OLED_ShowString(72, 20, "SP");
     OLED_ShowNumber(92, 20, (int)gray_dynamic_base_speed, 3, 12);
 
-    /* 第4行: 左电机目标/实际速度 */
+    /* 第4行: 左电机目标/实际速度 (MotorA=左轮, 与TRACK一致) */
     OLED_ShowString(0, 30, "L");
-    if ((MotorB.Target_Encoder * 1000) < 0)
+    if ((MotorA.Target_Encoder * 1000) < 0)
         OLED_ShowString(16, 30, "-"),
-        OLED_ShowNumber(26, 30, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
+        OLED_ShowNumber(26, 30, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
     else
         OLED_ShowString(16, 30, "+"),
-        OLED_ShowNumber(26, 30, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
+        OLED_ShowNumber(26, 30, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
 
-    if (MotorB.Current_Encoder < 0)  OLED_ShowString(60, 30, "-");
+    if (MotorA.Current_Encoder < 0)  OLED_ShowString(60, 30, "-");
     else                              OLED_ShowString(60, 30, "+");
-    OLED_ShowNumber(68, 30, myabs((int)(MotorB.Current_Encoder * 1000)), 4, 12);
+    OLED_ShowNumber(68, 30, myabs((int)(MotorA.Current_Encoder * 1000)), 4, 12);
     OLED_ShowString(96, 30, "mm/s");
 
-    /* 第5行: 右电机目标/实际速度 */
+    /* 第5行: 右电机目标/实际速度 (MotorB=右轮, 与TRACK一致) */
     OLED_ShowString(0, 40, "R");
-    if ((MotorA.Target_Encoder * 1000) < 0)
+    if ((MotorB.Target_Encoder * 1000) < 0)
         OLED_ShowString(16, 40, "-"),
-        OLED_ShowNumber(26, 40, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
+        OLED_ShowNumber(26, 40, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
     else
         OLED_ShowString(16, 40, "+"),
-        OLED_ShowNumber(26, 40, myabs((int)(MotorA.Target_Encoder * 1000)), 4, 12);
+        OLED_ShowNumber(26, 40, myabs((int)(MotorB.Target_Encoder * 1000)), 4, 12);
 
-    if (MotorA.Current_Encoder < 0)  OLED_ShowString(60, 40, "-");
+    if (MotorB.Current_Encoder < 0)  OLED_ShowString(60, 40, "-");
     else                              OLED_ShowString(60, 40, "+");
-    OLED_ShowNumber(68, 40, myabs((int)(MotorA.Current_Encoder * 1000)), 4, 12);
+    OLED_ShowNumber(68, 40, myabs((int)(MotorB.Current_Encoder * 1000)), 4, 12);
     OLED_ShowString(96, 40, "mm/s");
 
     /* 第6行: 电压 + 运行状态 */
