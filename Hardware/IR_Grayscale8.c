@@ -1923,6 +1923,7 @@ void Gray8_OvalTrack_V2(void)
     static uint8_t  v2_was_stopped = 1U;
     static uint32_t v2_call_cnt    = 0U;
     static uint8_t  prev_flag_stop_v2 = 1U;
+    static uint8_t  oval_v2_timed_out = 0U;
     uint8_t i;
 
     /*--- 圈内统计 (停车后一次性输出, OLED低频刷新) ---*/
@@ -1974,6 +1975,7 @@ void Gray8_OvalTrack_V2(void)
         v2_call_cnt     = 0U;
         oval_v2_run_ms  = 0U;
         oval_v2_running = 1U;
+        oval_v2_timed_out = 0U;
         oval_v2_disp_rms   = 0;
         oval_v2_disp_max   = 0;
         oval_v2_disp_flips = 0U;
@@ -2019,7 +2021,9 @@ void Gray8_OvalTrack_V2(void)
     /* 丢线处理 */
     if (active_count == 0U) {
         lost_cycles++;
-        stat_lost++;
+        if (lost_cycles == 1U) {
+            stat_lost++;  /* 边沿: 仅首次全白周期加1 */
+        }
         if (lost_cycles > OVAL_LOST_CYCLES) {
             /* 超时停车: 输出圈内统计 */
             if (stat_samples > 0U) {
@@ -2032,15 +2036,18 @@ void Gray8_OvalTrack_V2(void)
                     (int)stat_lost,
                     (int)stat_clip);
             }
-            /* 停车: 冻结OLED显示 */
-            oval_v2_disp_rms   = (stat_samples > 0U)
-                ? (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f) : 0;
-            oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
-            oval_v2_disp_flips = (uint16_t)stat_flips;
-            oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
-            oval_v2_disp_lost  = (uint16_t)stat_lost;
-            oval_v2_disp_clip  = (uint16_t)stat_clip;
-            oval_v2_running    = 0U;
+            /* 首次超时: 冻结OLED快照 */
+            if (oval_v2_running != 0U) {
+                oval_v2_disp_rms   = (stat_samples > 0U)
+                    ? (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f) : 0;
+                oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
+                oval_v2_disp_flips = (uint16_t)stat_flips;
+                oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
+                oval_v2_disp_lost  = (uint16_t)stat_lost;
+                oval_v2_disp_clip  = (uint16_t)stat_clip;
+                oval_v2_running    = 0U;
+                oval_v2_timed_out  = 1U;
+            }
             base_cmd = 0.0f;
             MotorA.Target_Encoder = 0.0f;
             MotorB.Target_Encoder = 0.0f;
@@ -2050,7 +2057,6 @@ void Gray8_OvalTrack_V2(void)
             gray_dynamic_base_speed = 0.0f;
             gray_line_lost = 1U;
             gray_curve_subzone = 0;
-            v2_was_stopped = 1U;
             return;
         }
         /* 短时丢线: 顺时针固定右转回搜 */
@@ -2058,6 +2064,10 @@ void Gray8_OvalTrack_V2(void)
         d_state_valid = 0U;
     } else {
         lost_cycles = 0U;
+        if (oval_v2_timed_out != 0U) {
+            oval_v2_timed_out = 0U;
+            oval_v2_running   = 1U;  /* 恢复计时, 不复位 */
+        }
         error_x10 = (int16_t)(weighted_sum * 10 / active_count);
         prev_error = (float)error_x10;
     }
