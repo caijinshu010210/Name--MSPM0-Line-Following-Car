@@ -1715,8 +1715,8 @@ skip_center_catchup: ;
  * H题椭圆连续PD循迹 (Run_Mode==2)
  * 使用sensor_frame连续误差, 无CENTER/NEAR/MEDIUM/SHARP, 无直角状态机
  *==========================================================================*/
-#define OVAL_KP             9.0f    /* 6.0→9.0, ~1.5x联合标定 */
-#define OVAL_KD             0.5f    /* 0.3→0.5, 高速阻尼 */
+#define OVAL_KP             6.0f    /* 回退至稳定基线 */
+#define OVAL_KD             0.3f    /* 回退至稳定基线 */
 #define OVAL_MAX_CORRECTION 80.0f   /* 最大纠偏 mm/s */
 
 #define OVAL_LOST_SPEED     70.0f   /* 丢线低速 mm/s */
@@ -1804,13 +1804,13 @@ void Gray8_OvalTrack(void)
         } else {
             int16_t abs_error = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             if (abs_error <= 10) {
-                target = 270.0f;
+                target = 210.0f;
             } else if (abs_error <= 30) {
-                target = 248.0f;
+                target = 190.0f;
             } else if (abs_error <= 50) {
-                target = 218.0f;
+                target = 165.0f;
             } else {
-                target = 188.0f;
+                target = 130.0f;
             }
         }
         if (current_speed < target) {
