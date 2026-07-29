@@ -1804,13 +1804,13 @@ void Gray8_OvalTrack(void)
         } else {
             int16_t abs_error = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             if (abs_error <= 10) {
-                target = 210.0f;
+                target = 240.0f;
             } else if (abs_error <= 30) {
-                target = 190.0f;
+                target = 215.0f;
             } else if (abs_error <= 50) {
-                target = 165.0f;
+                target = 185.0f;
             } else {
-                target = 140.0f;
+                target = 155.0f;
             }
         }
         if (current_speed < target) {
