@@ -1715,7 +1715,7 @@ skip_center_catchup: ;
  * H题椭圆连续PD循迹 (Run_Mode==2)
  * 使用sensor_frame连续误差, 无CENTER/NEAR/MEDIUM/SHARP, 无直角状态机
  *==========================================================================*/
-#define OVAL_KP             0.8f    /* P项系数 */
+#define OVAL_KP             6.0f    /* 0.8→6.0, 幅度验证 */
 #define OVAL_KD             0.3f    /* D项系数 */
 #define OVAL_MAX_CORRECTION 80.0f   /* 最大纠偏 mm/s */
 #define OVAL_BASE_SPEED     150.0f  /* 基础速度 mm/s (约0.15m/s) */
