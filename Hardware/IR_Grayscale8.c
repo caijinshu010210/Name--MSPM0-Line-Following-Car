@@ -1718,7 +1718,7 @@ skip_center_catchup: ;
 #define OVAL_KP             6.0f    /* 0.8→6.0, 幅度验证 */
 #define OVAL_KD             0.3f    /* D项系数 */
 #define OVAL_MAX_CORRECTION 80.0f   /* 最大纠偏 mm/s */
-#define OVAL_BASE_SPEED     150.0f  /* 基础速度 mm/s (约0.15m/s) */
+
 #define OVAL_LOST_SPEED     70.0f   /* 丢线低速 mm/s */
 #define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
@@ -1796,10 +1796,23 @@ void Gray8_OvalTrack(void)
     if (correction >  OVAL_MAX_CORRECTION) correction =  OVAL_MAX_CORRECTION;
     if (correction < -OVAL_MAX_CORRECTION) correction = -OVAL_MAX_CORRECTION;
 
-    /* 速度斜坡 */
+    /* 速度斜坡: 按|error_x10|分档选基速 */
     {
-        float target = OVAL_BASE_SPEED;
-        if (active_count == 0U) target = OVAL_LOST_SPEED;
+        float target;
+        if (active_count == 0U) {
+            target = OVAL_LOST_SPEED;
+        } else {
+            int16_t abs_error = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            if (abs_error <= 10) {
+                target = 180.0f;
+            } else if (abs_error <= 30) {
+                target = 165.0f;
+            } else if (abs_error <= 50) {
+                target = 145.0f;
+            } else {
+                target = 125.0f;
+            }
+        }
         if (current_speed < target) {
             current_speed += OVAL_RAMP_UP;
             if (current_speed > target) current_speed = target;
