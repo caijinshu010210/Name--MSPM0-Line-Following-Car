@@ -1903,6 +1903,8 @@ void Gray8_OvalTrack_V2(void)
     float   left_target, right_target;
     static float  prev_error  = 0.0f;
     static float  base_cmd    = 0.0f;
+    static float  d_filtered    = 0.0f;
+    static uint8_t d_state_valid = 0U;
     static uint8_t dterm_inited = 0U;
     static uint32_t prev_sample_seq = 0U;
     static uint16_t lost_cycles = 0U;
@@ -1925,6 +1927,8 @@ void Gray8_OvalTrack_V2(void)
         base_cmd        = 0.0f;
         prev_error      = 0.0f;
         dterm_inited    = 0U;
+        d_filtered      = 0.0f;
+        d_state_valid   = 0U;
         prev_sample_seq = 0U;
         lost_cycles     = 0U;
         stat_sq_sum     = 0.0f;
@@ -1983,31 +1987,46 @@ void Gray8_OvalTrack_V2(void)
         }
         /* 短时丢线 */
         error_x10 = prev_error > 0 ? 70 : -70;
+        d_state_valid = 0U;
     } else {
         lost_cycles = 0U;
         error_x10 = (int16_t)(weighted_sum * 10 / active_count);
         prev_error = (float)error_x10;
     }
 
-    /* 仅在新样本到达时计算D项 */
-    d_term = 0.0f;
+    /* 仅在新样本到达时计算D项(一阶低通滤波) */
     if (sensor_frame.sample_seq != prev_sample_seq && active_count > 0U) {
         float line_error_now = (float)error_x10 / 10.0f;
-        if (dterm_inited == 0U) {
-            dterm_inited = 1U;
+        if (d_state_valid == 0U) {
+            /* 首个有效样本: 建立基准, 不产生D突跳 */
+            d_state_valid = 1U;
+            d_filtered    = 0.0f;
         } else {
             float error_delta = line_error_now - (prev_error / 10.0f);
+            float d_raw;
             if (error_delta > 5.0f)  error_delta = 5.0f;
             if (error_delta < -5.0f) error_delta = -5.0f;
-            d_term = OVAL_KD * error_delta;
-            if (d_term > 30.0f)  d_term = 30.0f;
-            if (d_term < -30.0f) d_term = -30.0f;
+            d_raw = OVAL_KD * error_delta;
+            if (d_raw > 30.0f)  d_raw = 30.0f;
+            if (d_raw < -30.0f) d_raw = -30.0f;
+            d_filtered += 0.25f * (d_raw - d_filtered);
         }
         prev_sample_seq = sensor_frame.sample_seq;
     }
 
-    /* PD */
-    correction = OVAL_KP * (float)error_x10 / 10.0f + d_term;
+    /* 连续分区P: 近中心降低, 大误差保持6.0 */
+    {
+        float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
+        float kp_eff;
+        if (abs_x10_f <= 20.0f) {
+            kp_eff = 4.8f;
+        } else if (abs_x10_f < 50.0f) {
+            kp_eff = 4.8f + (abs_x10_f - 20.0f) * (1.2f / 30.0f);
+        } else {
+            kp_eff = 6.0f;
+        }
+        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+    }
     if (correction >  OVAL_MAX_CORRECTION) {
         stat_clip++;
         correction =  OVAL_MAX_CORRECTION;
