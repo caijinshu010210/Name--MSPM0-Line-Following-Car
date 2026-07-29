@@ -1199,8 +1199,8 @@ void Key(void) {
         Flag_Stop = !Flag_Stop;     // 单击: 启动/停止
         LED_Toggle();               // 调试: 按键时翻转LED
     } else if (tmp == 2) {
-        Run_Mode++;                  // 双击: 切换模式
-        Run_Mode %= 2;
+        Run_Mode++;                  // 双击: 切换模式 0→1→2→0
+        Run_Mode %= 3;               /* 0=APP, 1=TRACK, 2=OVL */
     }
 }
 

@@ -24,6 +24,7 @@ void oled_show(void) {
 
     if (Run_Mode == 0)       OLED_ShowString(90, 0, "APP");
     else if (Run_Mode == 1)  OLED_ShowString(90, 0, "IRF");
+    else if (Run_Mode == 2)  OLED_ShowString(90, 0, "OVL");
 
     /* 第2行: 8路CD4051灰度传感器 (1=黑线) */
     for (i = 0; i < 8; i++) {
