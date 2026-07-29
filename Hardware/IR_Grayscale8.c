@@ -2106,9 +2106,9 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 4.8f;
+            kp_eff = 4.6f;
         } else if (abs_x10_f < 50.0f) {
-            kp_eff = 4.8f + (abs_x10_f - 20.0f) * (1.2f / 30.0f);
+            kp_eff = 4.6f + (abs_x10_f - 20.0f) * (1.4f / 30.0f);
         } else {
             kp_eff = 6.0f;
         }
