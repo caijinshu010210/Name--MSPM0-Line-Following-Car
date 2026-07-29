@@ -338,19 +338,15 @@ void TIMER_0_INST_IRQHandler(void) {
             control_command_owner = CONTROL_OWNER_NONE;
             MPU6050_Tick5ms();    /* 仅产生100Hz采样到期标志, 不访问I2C */
 
-            /* 按键扫描 (边沿检测 + 200ms消抖, 防止机械抖动导致多次翻转) */
+            /* 按键扫描: key_scan(200Hz)非阻塞状态机统一处理单击/双击 */
             {
-                static u8 key_last = 1;
-                static u16 debounce_cnt = 0;  // 消抖计数器
-                u8 key_now = (DL_GPIO_readPins(KEY_PORT, KEY_key_PIN) & KEY_key_PIN) ? 1 : 0;
-                key_pa25_raw = key_now;  /* 诊断: PA25原始电平 */
-                if (debounce_cnt > 0) debounce_cnt--;  // 消抖倒计时 (每5ms减1)
-                if (key_last == 1 && key_now == 0 && debounce_cnt == 0) {  // 下降沿且消抖期已过
+                UserKeyState_t ks = key_scan(200);
+                key_pa25_raw = (DL_GPIO_readPins(KEY_PORT, KEY_key_PIN) & KEY_key_PIN) ? 1 : 0;
+                if (ks == USEKEY_single_click) {
                     Flag_Stop = !Flag_Stop;
-                    key_pa25_press_count++;  /* 诊断: 有效按键计数 */
+                    key_pa25_press_count++;
                     if (!Flag_Stop) {
-                        Gray8_EnterReacquire();  /* 启动时进入REACQUIRE, 清除残留状态 */
-                        /* 用户重新启动时强制退出角点状态机, 避免残留ABORT_STOP。 */
+                        Gray8_EnterReacquire();
                         if (corner_state != CORNER_STATE_IDLE) {
                             Corner_Set_Commands(0.0f, 0.0f);
                             Reset_Incremental_PI_State();
@@ -360,9 +356,12 @@ void TIMER_0_INST_IRQHandler(void) {
                                              CORNER_TRANSITION_SAFETY);
                         }
                     }
-                    debounce_cnt = 40;  // 40 * 5ms = 200ms消抖期
+                } else if (ks == USEKEY_double_click) {
+                    if (Flag_Stop != 0U) {  /* 仅停车时允许切换模式 */
+                        Run_Mode++;
+                        Run_Mode %= 3;
+                    }
                 }
-                key_last = key_now;
             }
             /* LED闪烁指示 */
             LED_Flash(100);
@@ -1193,15 +1192,8 @@ void Get_RC(void) {
  * 双击: 切换运行模式 (APP/循迹)
  */
 void Key(void) {
-    u8 tmp;
-    tmp = key_scan(200);
-    if (tmp == 1) {
-        Flag_Stop = !Flag_Stop;     // 单击: 启动/停止
-        LED_Toggle();               // 调试: 按键时翻转LED
-    } else if (tmp == 2) {
-        Run_Mode++;                  // 双击: 切换模式 0→1→2→0
-        Run_Mode %= 3;               /* 0=APP, 1=TRACK, 2=OVL */
-    }
+    /* PA25单击/双击已在ISR中通过key_scan(200)统一处理, 此函数保留兼容 */
+    (void)key_scan(200);  /* 消费按键状态, 避免ISR与主循环冲突 */
 }
 
 /*
