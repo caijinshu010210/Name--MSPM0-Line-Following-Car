@@ -1922,6 +1922,7 @@ void Gray8_OvalTrack_V2(void)
     static uint16_t lost_cycles = 0U;
     static uint8_t  v2_was_stopped = 1U;
     static uint32_t v2_call_cnt    = 0U;
+    static uint8_t  prev_flag_stop_v2 = 1U;
     uint8_t i;
 
     /*--- 圈内统计 (停车后一次性输出, OLED低频刷新) ---*/
@@ -1933,6 +1934,24 @@ void Gray8_OvalTrack_V2(void)
     static uint32_t stat_x1x8      = 0U;
     static uint32_t stat_lost      = 0U;
     static uint32_t stat_clip      = 0U;
+
+    /* Flag_Stop边沿: 启停遥测生命周期 */
+    if (Flag_Stop == 0U && prev_flag_stop_v2 != 0U) {
+        v2_was_stopped = 1U;  /* 1→0: 开始运行, 触发下方复位 */
+    }
+    if (Flag_Stop != 0U && prev_flag_stop_v2 == 0U) {
+        /* 0→1: 停车, 一次性冻结快照 */
+        if (stat_samples > 0U) {
+            oval_v2_disp_rms   = (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f);
+            oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
+            oval_v2_disp_flips = (uint16_t)stat_flips;
+            oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
+            oval_v2_disp_lost  = (uint16_t)stat_lost;
+            oval_v2_disp_clip  = (uint16_t)stat_clip;
+        }
+        oval_v2_running = 0U;
+    }
+    prev_flag_stop_v2 = Flag_Stop;
 
     /* 重新初始化 (首次调用 / 超时停车后) */
     if (v2_was_stopped != 0U) {
@@ -1963,11 +1982,24 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_clip  = 0U;
     }
 
-    /* 运行计时: 每5ms累加 */
-    if (oval_v2_running != 0U) {
+    /* 运行计时: 仅Flag_Stop=0时累加 */
+    if (Flag_Stop == 0U && oval_v2_running != 0U) {
         oval_v2_run_ms += 5U;
     }
     v2_call_cnt++;
+
+    /* Flag_Stop停车: 冻结遥测, 跳过循迹, 电机=0 */
+    if (Flag_Stop != 0U) {
+        base_cmd = 0.0f;
+        MotorA.Target_Encoder = 0.0f;
+        MotorB.Target_Encoder = 0.0f;
+        gray_track_left_cmd   = 0.0f;
+        gray_track_right_cmd  = 0.0f;
+        gray_track_correction = 0.0f;
+        gray_dynamic_base_speed = 0.0f;
+        gray_line_lost = 1U;
+        return;
+    }
 
     /* 读取传感器 */
     Gray8_ReadAll(buf);
@@ -2108,8 +2140,8 @@ void Gray8_OvalTrack_V2(void)
         }
     }
 
-    /* OLED低频刷新: 每40样本(~200ms)更新一次显示值 */
-    if ((v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
+    /* OLED低频刷新: 每40样本(~200ms), 仅Flag_Stop=0时更新 */
+    if (Flag_Stop == 0U && (v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
         oval_v2_disp_rms   = (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f);
         oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
         oval_v2_disp_flips = (uint16_t)stat_flips;

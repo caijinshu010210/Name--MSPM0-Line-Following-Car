@@ -69,10 +69,16 @@ void oled_show(void) {
 
     /* 第5行: OVL统计 或 右电机 */
     if (Run_Mode == 2) {
+        uint16_t ra = (uint16_t)(oval_v2_disp_rms >= 0 ? oval_v2_disp_rms : -oval_v2_disp_rms);
+        uint16_t ma = (uint16_t)(oval_v2_disp_max >= 0 ? oval_v2_disp_max : -oval_v2_disp_max);
         OLED_ShowString(0, 40, (const uint8_t *)"R");
-        OLED_ShowNumber(6, 40, (uint16_t)(oval_v2_disp_rms >= 0 ? oval_v2_disp_rms : -oval_v2_disp_rms), 3, 12);
+        OLED_ShowNumber(6, 40, ra / 10U, 2, 12);
+        OLED_ShowString(18, 40, (const uint8_t *)".");
+        OLED_ShowNumber(24, 40, ra % 10U, 1, 12);
         OLED_ShowString(36, 40, (const uint8_t *)"M");
-        OLED_ShowNumber(42, 40, (uint16_t)(oval_v2_disp_max >= 0 ? oval_v2_disp_max : -oval_v2_disp_max), 3, 12);
+        OLED_ShowNumber(42, 40, ma / 10U, 2, 12);
+        OLED_ShowString(54, 40, (const uint8_t *)".");
+        OLED_ShowNumber(60, 40, ma % 10U, 1, 12);
         OLED_ShowString(72, 40, (const uint8_t *)"F");
         OLED_ShowNumber(78, 40, oval_v2_disp_flips, 2, 12);
         OLED_ShowString(94, 40, (const uint8_t *)"X");
