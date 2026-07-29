@@ -1724,6 +1724,7 @@ skip_center_catchup: ;
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
 #define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
 #define OVAL_OUTER_EXIT_SAMPLES  6U  /* 30ms/5ms, 最高档退出确认 */
+#define OVAL_EXTREME_OUTER_BOOST  12.0f /* 单X1/X8外轮增强 */
 
 void Gray8_OvalTrack(void)
 {
@@ -1828,9 +1829,9 @@ void Gray8_OvalTrack(void)
             if (use_outer != 0U) {
                 target = 130.0f;
             } else if (abs_error <= 10) {
-                target = 210.0f;
+                target = 220.0f;
             } else if (abs_error <= 30) {
-                target = 190.0f;
+                target = 200.0f;
             } else {
                 target = 165.0f;
             }
@@ -1849,6 +1850,17 @@ void Gray8_OvalTrack(void)
     right_target = current_speed - correction;
     if (left_target  < 0.0f) left_target  = 0.0f;
     if (right_target < 0.0f) right_target = 0.0f;
+
+    /* 极限单边外轮增强: 仅单X1或单X8有效, 物理外轮+12 */
+    if (active_count == 1U) {
+        if (gray_line[7] != 0U) {
+            /* 单X8: 右弯, 物理左轮(MotorA)是外轮 */
+            left_target += OVAL_EXTREME_OUTER_BOOST;
+        } else if (gray_line[0] != 0U) {
+            /* 单X1: 左弯, 物理右轮(MotorB)是外轮 */
+            right_target += OVAL_EXTREME_OUTER_BOOST;
+        }
+    }
 
     MotorA.Target_Encoder = left_target  * 0.001f;
     MotorB.Target_Encoder = right_target * 0.001f;
