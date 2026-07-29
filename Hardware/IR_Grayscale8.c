@@ -1879,6 +1879,18 @@ void Gray8_OvalTrack(void)
 }
 
 /*==========================================================================
+ * V2: OLED遥测全局变量
+ *==========================================================================*/
+volatile uint32_t oval_v2_run_ms     = 0U;
+volatile uint8_t  oval_v2_running    = 0U;
+volatile int16_t  oval_v2_disp_rms   = 0;
+volatile int16_t  oval_v2_disp_max   = 0;
+volatile uint16_t oval_v2_disp_flips = 0U;
+volatile uint16_t oval_v2_disp_x1x8  = 0U;
+volatile uint16_t oval_v2_disp_lost  = 0U;
+volatile uint16_t oval_v2_disp_clip  = 0U;
+
+/*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
  * 锚点: |error|=0→220, 20→200, 40→165, ≥60→130
  * slew: 降速≤15/样本, 升速≤5/样本
@@ -1909,9 +1921,10 @@ void Gray8_OvalTrack_V2(void)
     static uint32_t prev_sample_seq = 0U;
     static uint16_t lost_cycles = 0U;
     static uint8_t  v2_was_stopped = 1U;
+    static uint32_t v2_call_cnt    = 0U;
     uint8_t i;
 
-    /*--- 圈内统计 (停车后一次性输出) ---*/
+    /*--- 圈内统计 (停车后一次性输出, OLED低频刷新) ---*/
     static float    stat_sq_sum    = 0.0f;   /* Σ(error²)   */
     static uint32_t stat_samples   = 0U;
     static float    stat_max_err   = 0.0f;
@@ -1939,7 +1952,22 @@ void Gray8_OvalTrack_V2(void)
         stat_x1x8       = 0U;
         stat_lost       = 0U;
         stat_clip       = 0U;
+        v2_call_cnt     = 0U;
+        oval_v2_run_ms  = 0U;
+        oval_v2_running = 1U;
+        oval_v2_disp_rms   = 0;
+        oval_v2_disp_max   = 0;
+        oval_v2_disp_flips = 0U;
+        oval_v2_disp_x1x8  = 0U;
+        oval_v2_disp_lost  = 0U;
+        oval_v2_disp_clip  = 0U;
     }
+
+    /* 运行计时: 每5ms累加 */
+    if (oval_v2_running != 0U) {
+        oval_v2_run_ms += 5U;
+    }
+    v2_call_cnt++;
 
     /* 读取传感器 */
     Gray8_ReadAll(buf);
@@ -1972,7 +2000,15 @@ void Gray8_OvalTrack_V2(void)
                     (int)stat_lost,
                     (int)stat_clip);
             }
-            /* 停车 */
+            /* 停车: 冻结OLED显示 */
+            oval_v2_disp_rms   = (stat_samples > 0U)
+                ? (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f) : 0;
+            oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
+            oval_v2_disp_flips = (uint16_t)stat_flips;
+            oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
+            oval_v2_disp_lost  = (uint16_t)stat_lost;
+            oval_v2_disp_clip  = (uint16_t)stat_clip;
+            oval_v2_running    = 0U;
             base_cmd = 0.0f;
             MotorA.Target_Encoder = 0.0f;
             MotorB.Target_Encoder = 0.0f;
@@ -1985,8 +2021,8 @@ void Gray8_OvalTrack_V2(void)
             v2_was_stopped = 1U;
             return;
         }
-        /* 短时丢线 */
-        error_x10 = prev_error > 0 ? 70 : -70;
+        /* 短时丢线: 顺时针固定右转回搜 */
+        error_x10 = 70;
         d_state_valid = 0U;
     } else {
         lost_cycles = 0U;
@@ -2004,9 +2040,18 @@ void Gray8_OvalTrack_V2(void)
         } else {
             float error_delta = line_error_now - (prev_error / 10.0f);
             float d_raw;
+            int16_t abs_x10_d = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            float kd_eff;
+            if (abs_x10_d <= 20) {
+                kd_eff = 0.35f;
+            } else if (abs_x10_d < 50) {
+                kd_eff = 0.35f - ((float)abs_x10_d - 20.0f) * (0.05f / 30.0f);
+            } else {
+                kd_eff = 0.30f;
+            }
             if (error_delta > 5.0f)  error_delta = 5.0f;
             if (error_delta < -5.0f) error_delta = -5.0f;
-            d_raw = OVAL_KD * error_delta;
+            d_raw = kd_eff * error_delta;
             if (d_raw > 30.0f)  d_raw = 30.0f;
             if (d_raw < -30.0f) d_raw = -30.0f;
             d_filtered += 0.25f * (d_raw - d_filtered);
@@ -2061,6 +2106,16 @@ void Gray8_OvalTrack_V2(void)
                 stat_x1x8++;
             }
         }
+    }
+
+    /* OLED低频刷新: 每40样本(~200ms)更新一次显示值 */
+    if ((v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
+        oval_v2_disp_rms   = (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f);
+        oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
+        oval_v2_disp_flips = (uint16_t)stat_flips;
+        oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
+        oval_v2_disp_lost  = (uint16_t)stat_lost;
+        oval_v2_disp_clip  = (uint16_t)stat_clip;
     }
 
     /*--- 连续插值基速 ---*/
