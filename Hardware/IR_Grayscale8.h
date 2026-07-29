@@ -145,6 +145,7 @@ extern volatile TrackSensorFrame sensor_frame;
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
+void Gray8_OvalTrack(void);   /* H题椭圆连续PD循迹 */
 void Gray8_EnterReacquire(void);
 void Gray8_CornerResetAfterTurn(void);
 uint8_t Gray8_PostTurnIsCentered(void);

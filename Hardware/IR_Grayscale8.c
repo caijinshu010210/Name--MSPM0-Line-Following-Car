@@ -1710,3 +1710,117 @@ skip_center_catchup: ;
     gray_left_target      = gray_track_left_cmd;
     gray_right_target     = gray_track_right_cmd;
 }
+
+/*==========================================================================
+ * H题椭圆连续PD循迹 (Run_Mode==2)
+ * 使用sensor_frame连续误差, 无CENTER/NEAR/MEDIUM/SHARP, 无直角状态机
+ *==========================================================================*/
+#define OVAL_KP             0.8f    /* P项系数 */
+#define OVAL_KD             0.3f    /* D项系数 */
+#define OVAL_MAX_CORRECTION 80.0f   /* 最大纠偏 mm/s */
+#define OVAL_BASE_SPEED     150.0f  /* 基础速度 mm/s (约0.15m/s) */
+#define OVAL_LOST_SPEED     70.0f   /* 丢线低速 mm/s */
+#define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
+#define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
+#define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
+
+void Gray8_OvalTrack(void)
+{
+    uint8_t buf[8];
+    int32_t weighted_sum = 0;
+    int32_t active_count = 0;
+    int16_t error_x10 = 0;
+    float   correction, d_term;
+    float   left_target, right_target;
+    static float  prev_error  = 0.0f;
+    static float  current_speed = 0.0f;
+    static uint8_t dterm_inited = 0U;
+    static uint32_t prev_sample_seq = 0U;
+    static uint16_t lost_cycles = 0U;
+    uint8_t i;
+
+    /* 读取传感器 */
+    Gray8_ReadAll(buf);
+
+    /* 计算加权误差 */
+    for (i = 0; i < 8; i++) {
+        if (buf[i] != 0U) {
+            gray_line[i] = buf[i];
+            weighted_sum += gray_weights[i];
+            active_count++;
+        } else {
+            gray_line[i] = 0U;
+        }
+    }
+    gray_active_count = active_count;
+
+    /* 丢线处理 */
+    if (active_count == 0U) {
+        lost_cycles++;
+        if (lost_cycles > OVAL_LOST_CYCLES) {
+            /* 超时停车 */
+            current_speed = 0.0f;
+            MotorA.Target_Encoder = 0.0f;
+            MotorB.Target_Encoder = 0.0f;
+            prev_error = 0.0f;
+            dterm_inited = 0U;
+            return;
+        }
+        /* 短时丢线: 降速, 保持最后方向 */
+        error_x10 = prev_error > 0 ? 70 : -70;
+    } else {
+        lost_cycles = 0U;
+        error_x10 = (int16_t)(weighted_sum * 10 / active_count);
+        prev_error = (float)error_x10;
+    }
+
+    /* 仅在新样本到达时计算D项 */
+    d_term = 0.0f;
+    if (sensor_frame.sample_seq != prev_sample_seq && active_count > 0U) {
+        float line_error_now = (float)error_x10 / 10.0f;
+        if (dterm_inited == 0U) {
+            dterm_inited = 1U;
+        } else {
+            float error_delta = line_error_now - (prev_error / 10.0f);
+            if (error_delta > 5.0f)  error_delta = 5.0f;
+            if (error_delta < -5.0f) error_delta = -5.0f;
+            d_term = OVAL_KD * error_delta;
+            if (d_term > 30.0f)  d_term = 30.0f;
+            if (d_term < -30.0f) d_term = -30.0f;
+        }
+        prev_sample_seq = sensor_frame.sample_seq;
+    }
+
+    /* PD */
+    correction = OVAL_KP * (float)error_x10 / 10.0f + d_term;
+    if (correction >  OVAL_MAX_CORRECTION) correction =  OVAL_MAX_CORRECTION;
+    if (correction < -OVAL_MAX_CORRECTION) correction = -OVAL_MAX_CORRECTION;
+
+    /* 速度斜坡 */
+    {
+        float target = OVAL_BASE_SPEED;
+        if (active_count == 0U) target = OVAL_LOST_SPEED;
+        if (current_speed < target) {
+            current_speed += OVAL_RAMP_UP;
+            if (current_speed > target) current_speed = target;
+        } else if (current_speed > target) {
+            current_speed -= OVAL_RAMP_DOWN;
+            if (current_speed < target) current_speed = target;
+        }
+    }
+
+    /* 左右轮目标 (沿用已验证的电机映射: MotorB=左轮, MotorA=右轮) */
+    left_target  = current_speed + correction;
+    right_target = current_speed - correction;
+    if (left_target  < 0.0f) left_target  = 0.0f;
+    if (right_target < 0.0f) right_target = 0.0f;
+
+    MotorB.Target_Encoder = left_target  * 0.001f;
+    MotorA.Target_Encoder = right_target * 0.001f;
+    gray_track_left_cmd   = left_target;
+    gray_track_right_cmd  = right_target;
+    gray_track_correction = correction;
+    gray_dynamic_base_speed = current_speed;
+    gray_line_lost = (active_count == 0U) ? 1U : 0U;
+    gray_curve_subzone = 0;
+}
