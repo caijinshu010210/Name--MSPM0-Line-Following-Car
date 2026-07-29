@@ -129,6 +129,19 @@ extern volatile uint8_t  gray_medium_recovery_cycles;
 extern volatile uint32_t gray_medium_recovery_entry_count;
 extern volatile uint32_t gray_medium_recovery_cancel_count;
 
+/* 传感器抽象帧: 每完成一次完整8路扫描后更新, 旧控制路径继续使用原有变量 */
+typedef struct {
+    uint8_t  raw[8];           /* gray_line[8] 快照, 1=黑线 */
+    uint8_t  channel_count;    /* 固定8 */
+    uint8_t  active_count;     /* 黑线探头数量 */
+    uint8_t  valid;            /* active_count>0 */
+    int16_t  error_x10;        /* weighted_sum*10/active_count */
+    int32_t  legacy_error;     /* gray_line_error 原值 */
+    uint32_t sample_seq;       /* 完整扫描递增 */
+} TrackSensorFrame;
+
+extern volatile TrackSensorFrame sensor_frame;
+
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);

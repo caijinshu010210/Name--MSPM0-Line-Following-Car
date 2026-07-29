@@ -31,6 +31,10 @@
 uint8_t gray_raw[8];
 uint8_t gray_line[8];
 
+/* 传感器抽象帧: 每完整扫描后更新, 旧控制路径继续使用原有变量 */
+volatile TrackSensorFrame sensor_frame;
+static uint32_t sample_seq_counter = 0U;
+
 /*==========================================================================
  * 调试变量
  *==========================================================================*/
@@ -985,6 +989,20 @@ void Gray8_LineTrack(void)
     gray_line_error      = (int32_t)(weighted_sum / active_count);
     gray_track_error     = (int16_t)(weighted_sum / active_count);
     gray_track_error_x10 = error_x10;
+
+    /* 传感器抽象帧: 每完整8路扫描后更新, 旧控制路径不变 */
+    {
+        uint8_t ch;
+        for (ch = 0; ch < 8; ch++) {
+            sensor_frame.raw[ch] = gray_line[ch];
+        }
+        sensor_frame.channel_count = 8U;
+        sensor_frame.active_count  = (uint8_t)active_count;
+        sensor_frame.valid         = (active_count > 0) ? 1U : 0U;
+        sensor_frame.error_x10     = error_x10;
+        sensor_frame.legacy_error  = gray_line_error;
+        sensor_frame.sample_seq    = ++sample_seq_counter;
+    }
 
     /*--- 更新急弯分级 ---*/
     gray_update_sharp_stage(edge_active, abs_error);
