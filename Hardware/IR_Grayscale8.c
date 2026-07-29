@@ -1723,7 +1723,7 @@ skip_center_catchup: ;
 #define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
 #define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
-#define OVAL_OUTER_EXIT_SAMPLES  6U  /* 30ms/5ms, 最高档退出确认 */
+#define OVAL_BAND_UPGRADE_SAMPLES  6U  /* 30ms/5ms, 逐级升档确认 */
 #define OVAL_EXTREME_OUTER_BOOST  12.0f /* 单X1/X8外轮增强 */
 
 void Gray8_OvalTrack(void)
@@ -1739,8 +1739,8 @@ void Gray8_OvalTrack(void)
     static uint8_t dterm_inited = 0U;
     static uint32_t prev_sample_seq = 0U;
     static uint16_t lost_cycles = 0U;
-    static uint8_t  outer_band_active   = 0U;
-    static uint8_t  outer_band_exit_cnt = 0U;
+    static uint8_t  active_band       = 0U;  /* 0=CEN 1=NEAR 2=MED 3=OUTER */
+    static uint8_t  band_upgrade_cnt  = 0U;
     uint8_t i;
 
     /* 读取传感器 */
@@ -1768,8 +1768,8 @@ void Gray8_OvalTrack(void)
             MotorB.Target_Encoder = 0.0f;
             prev_error = 0.0f;
             dterm_inited = 0U;
-            outer_band_active   = 0U;
-            outer_band_exit_cnt = 0U;
+            active_band      = 0U;
+            band_upgrade_cnt = 0U;
             return;
         }
         /* 短时丢线: 降速, 保持最后方向 */
@@ -1802,38 +1802,43 @@ void Gray8_OvalTrack(void)
     if (correction >  OVAL_MAX_CORRECTION) correction =  OVAL_MAX_CORRECTION;
     if (correction < -OVAL_MAX_CORRECTION) correction = -OVAL_MAX_CORRECTION;
 
-    /* 速度斜坡: 按|error_x10|分档, 最高档含退出确认防抖 */
+    /* 速度斜坡: 统一四档状态, 降档立即/升档逐级确认防抖 */
     {
         float target;
         if (active_count == 0U) {
             target = OVAL_LOST_SPEED;
-            outer_band_active   = 0U;
-            outer_band_exit_cnt = 0U;
+            active_band      = 0U;
+            band_upgrade_cnt = 0U;
         } else {
             int16_t abs_error = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
-            uint8_t use_outer = 0U;
+            uint8_t target_band;
 
-            if (abs_error > 50) {
-                use_outer = 1U;
-                outer_band_active   = 1U;
-                outer_band_exit_cnt = 0U;
-            } else if (outer_band_active != 0U) {
-                outer_band_exit_cnt++;
-                if (outer_band_exit_cnt >= OVAL_OUTER_EXIT_SAMPLES) {
-                    outer_band_active = 0U;
-                } else {
-                    use_outer = 1U;
+            if (abs_error <= 10)          target_band = 0U;  /* CENTER */
+            else if (abs_error <= 30)     target_band = 1U;  /* NEAR   */
+            else if (abs_error <= 50)     target_band = 2U;  /* MEDIUM */
+            else                          target_band = 3U;  /* OUTER  */
+
+            if (target_band > active_band) {
+                /* 需要降档: 立即执行 */
+                active_band      = target_band;
+                band_upgrade_cnt = 0U;
+            } else if (target_band < active_band) {
+                /* 可升档: 逐级确认 */
+                band_upgrade_cnt++;
+                if (band_upgrade_cnt >= OVAL_BAND_UPGRADE_SAMPLES) {
+                    active_band--;
+                    band_upgrade_cnt = 0U;
                 }
+            } else {
+                /* 同档保持 */
+                band_upgrade_cnt = 0U;
             }
 
-            if (use_outer != 0U) {
-                target = 130.0f;
-            } else if (abs_error <= 10) {
-                target = 220.0f;
-            } else if (abs_error <= 30) {
-                target = 200.0f;
-            } else {
-                target = 165.0f;
+            switch (active_band) {
+                case 0U: target = 220.0f; break;
+                case 1U: target = 200.0f; break;
+                case 2U: target = 165.0f; break;
+                default: target = 130.0f; break;
             }
         }
         if (current_speed < target) {
