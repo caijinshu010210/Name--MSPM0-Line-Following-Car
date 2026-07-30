@@ -15,9 +15,107 @@
  *   第5行: 右电机目标/实际速度
  *   第6行: 电压 + 运行状态
  */
+/* 校准诊断变量 (由control.c中MOTOR_EQUAL_PWM_CAL_ENABLE模块更新) */
+#if MOTOR_EQUAL_PWM_CAL_ENABLE
+extern volatile uint8_t  vs_cal_state;
+extern volatile uint8_t  vs_cal_step;
+extern volatile uint32_t vs_cal_elapsed_ms;
+extern volatile uint16_t vs_cal_pwm_raw;
+extern volatile int16_t  vs_cal_left_spd;
+extern volatile int16_t  vs_cal_right_spd;
+extern volatile int32_t  vs_cal_left_cnt;
+extern volatile int32_t  vs_cal_right_cnt;
+extern volatile int16_t  vs_cal_diff;
+extern volatile uint16_t vs_cal_completed;
+extern volatile int16_t  cal_left_speed[4];
+extern volatile int16_t  cal_right_speed[4];
+extern volatile int16_t  cal_diff_permille[4];
+extern volatile uint16_t cal_pwm_percent[4];
+#endif
+
 void oled_show(void) {
     uint8_t i;
     memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
+
+#if MOTOR_EQUAL_PWM_CAL_ENABLE
+    /* ===== 机械校准OLED页面 ===== */
+    {
+        static uint8_t cal_show_step = 0U;
+        static uint8_t cal_show_cnt  = 0U;
+        uint8_t pct = cal_pwm_percent[cal_show_step];
+
+        /* 行0: MCAL S<state> N<step> */
+        OLED_ShowString(0, 0, (const uint8_t *)"MCAL");
+        OLED_ShowString(40, 0, (const uint8_t *)"S");
+        OLED_ShowNumber(48, 0, vs_cal_state, 1, 12);
+        OLED_ShowString(60, 0, (const uint8_t *)"N");
+        OLED_ShowNumber(68, 0, (vs_cal_state == 4U) ? cal_show_step : vs_cal_step, 1, 12);
+
+        if (vs_cal_state == 4U) {
+            /* DONE: 循环显示4组锁存结果 */
+            OLED_ShowString(0, 10, (const uint8_t *)"PWM");
+            OLED_ShowNumber(30, 10, pct, 2, 12);
+            OLED_ShowString(48, 10, (const uint8_t *)"%");
+
+            /* 行2: L速度 */
+            OLED_ShowString(0, 20, (const uint8_t *)"L");
+            OLED_ShowNumber(10, 20, (uint16_t)(cal_left_speed[cal_show_step] >= 0 ? cal_left_speed[cal_show_step] : -cal_left_speed[cal_show_step]), 4, 12);
+
+            /* 行3: R速度 */
+            OLED_ShowString(0, 30, (const uint8_t *)"R");
+            OLED_ShowNumber(10, 30, (uint16_t)(cal_right_speed[cal_show_step] >= 0 ? cal_right_speed[cal_show_step] : -cal_right_speed[cal_show_step]), 4, 12);
+
+            /* 行4: D差异率 */
+            OLED_ShowString(0, 40, (const uint8_t *)"D");
+            {
+                int16_t d = cal_diff_permille[cal_show_step];
+                uint16_t d_abs = (uint16_t)(d >= 0 ? d : -d);
+                if (d >= 0) OLED_ShowString(10, 40, (const uint8_t *)"+");
+                else        OLED_ShowString(10, 40, (const uint8_t *)"-");
+                OLED_ShowNumber(18, 40, d_abs / 10, 2, 12);
+                OLED_ShowString(30, 40, (const uint8_t *)".");
+                OLED_ShowNumber(36, 40, d_abs % 10, 1, 12);
+                OLED_ShowString(44, 40, (const uint8_t *)"%");
+            }
+
+            cal_show_cnt++;
+            if (cal_show_cnt >= 30U) {
+                cal_show_cnt = 0U;
+                cal_show_step = (cal_show_step + 1U) & 0x03U;
+            }
+        } else {
+            /* 测试中: 实时显示当前档位 */
+            OLED_ShowString(0, 10, (const uint8_t *)"PWM");
+            OLED_ShowNumber(30, 10, (vs_cal_state > 0U) ? cal_pwm_percent[vs_cal_step] : 0, 2, 12);
+            OLED_ShowString(48, 10, (const uint8_t *)"% R");
+            OLED_ShowNumber(68, 10, vs_cal_pwm_raw, 4, 12);
+
+            /* 行2: L实时速度 */
+            OLED_ShowString(0, 20, (const uint8_t *)"L");
+            OLED_ShowNumber(10, 20, (uint16_t)(vs_cal_left_spd >= 0 ? vs_cal_left_spd : -vs_cal_left_spd), 4, 12);
+
+            /* 行3: R实时速度 */
+            OLED_ShowString(0, 30, (const uint8_t *)"R");
+            OLED_ShowNumber(10, 30, (uint16_t)(vs_cal_right_spd >= 0 ? vs_cal_right_spd : -vs_cal_right_spd), 4, 12);
+
+            /* 行4: 计数 */
+            OLED_ShowString(0, 40, (const uint8_t *)"NL");
+            OLED_ShowNumber(20, 40, (uint16_t)(vs_cal_left_cnt >= 0 ? vs_cal_left_cnt : -vs_cal_left_cnt), 5, 12);
+            OLED_ShowString(60, 40, (const uint8_t *)"NR");
+            OLED_ShowNumber(80, 40, (uint16_t)(vs_cal_right_cnt >= 0 ? vs_cal_right_cnt : -vs_cal_right_cnt), 5, 12);
+        }
+
+        /* 行5: 电压 */
+        OLED_ShowString(0, 50, (const uint8_t *)"V");
+        OLED_ShowNumber(10, 50, (int)Voltage, 2, 12);
+        OLED_ShowString(26, 50, (const uint8_t *)".");
+        OLED_ShowNumber(32, 50, (u16)(Voltage * 10) % 10, 1, 12);
+
+        cal_show_step = cal_show_step; /* suppress unused warning */
+    }
+    OLED_Refresh_Gram();
+    return;
+#endif
 
     /* 第1行: 小车模式 + 固件标识 + 运行模式 */
     OLED_ShowString(0, 0, "GRAY");

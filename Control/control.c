@@ -158,6 +158,24 @@ volatile uint8_t  timing_edge_in_lap         = 0U;
 volatile timing_lap_snapshot_t timing_lap[10];
 volatile uint8_t  timing_lap_count           = 0U;
 
+/* 等PWM机械校准模式结果存储 (file-scope, OLED可读) */
+#if MOTOR_EQUAL_PWM_CAL_ENABLE
+volatile uint16_t cal_pwm_percent[4]    = {15, 20, 25, 30};
+volatile int16_t  cal_left_speed[4]     = {0, 0, 0, 0};
+volatile int16_t  cal_right_speed[4]    = {0, 0, 0, 0};
+volatile int16_t  cal_diff_permille[4]  = {0, 0, 0, 0};
+volatile uint8_t  vs_cal_state      = 0U;
+volatile uint8_t  vs_cal_step       = 0U;
+volatile uint32_t vs_cal_elapsed_ms = 0U;
+volatile uint16_t vs_cal_pwm_raw    = 0U;
+volatile int16_t  vs_cal_left_spd   = 0;
+volatile int16_t  vs_cal_right_spd  = 0;
+volatile int32_t  vs_cal_left_cnt   = 0;
+volatile int32_t  vs_cal_right_cnt  = 0;
+volatile int16_t  vs_cal_diff       = 0;
+volatile uint16_t vs_cal_completed  = 0U;
+#endif
+
 Encoder OriginalEncoder;                // 编码器原始数据
 Motor_parameter MotorA, MotorB;         // 左右电机参数
 // [2026-07-13] KP 450→400: 降低PI对turn_diff离散跳变的响应强度，测试是否减少直线摆动
@@ -371,6 +389,154 @@ void TIMER_0_INST_IRQHandler(void) {
             Get_Velocity_From_Encoder(-Get_Encoder_countB, -Get_Encoder_countA);
             Get_Encoder_countA = Get_Encoder_countB = 0;
 
+#if MOTOR_EQUAL_PWM_CAL_ENABLE
+            /* ===== 等PWM机械校准模式 ===== */
+            {
+                /* 物理映射: Set_PWM(pwmL, pwmR) → pwmL=左轮(TIMG8 CC0), pwmR=右轮(TIMG8 CC1)
+                 * 编码器: encoder_diag_irq_left=E2A=左轮, encoder_diag_irq_right=E1A=右轮
+                 * PI已在此代码之前执行, 但此处直接覆盖Motor_Pwm和Set_PWM, 不受PI影响 */
+                static uint8_t  cal_state      = 0U;  /* 0=IDLE 1=SETTLE 2=MEASURE 3=PAUSE 4=DONE */
+                static uint8_t  cal_step       = 0U;  /* 0..3 对应 15/20/25/30% */
+                static uint32_t cal_elapsed_ms = 0U;
+                static uint32_t cal_irq_start_left  = 0U;
+                static uint32_t cal_irq_start_right = 0U;
+                static int32_t  cal_left_delta       = 0;
+                static int32_t  cal_right_delta      = 0;
+                static uint8_t  cal_done_cycle       = 0U;  /* DONE后OLED循环显示计时 */
+                static uint8_t  cal_display_step     = 0U;  /* DONE后循环显示档位 */
+
+                /* 结果存储 (4档) - 使用文件作用域变量 */
+
+                #define CAL_SETTLE_MS   800U
+                #define CAL_MEASURE_MS  2000U
+                #define CAL_PAUSE_MS    1000U
+                #define CAL_PWM_PERIOD  8000U
+
+                uint16_t pwm_raw;
+                float batt_v = Voltage;
+
+                /* 按键处理: 单击K2启动/中止, 双击在此模式中不切换Run_Mode */
+                {
+                    static uint8_t cal_prev_stop = 1U;
+                    if (ks == USEKEY_single_click && Flag_Stop == 0U && cal_state == 0U) {
+                        /* IDLE + 运行中: 开始测试 */
+                        cal_state = 1U; cal_step = 0U; cal_elapsed_ms = 0U;
+                        cal_done_cycle = 0U; cal_display_step = 0U;
+                        vs_cal_completed = 0U;
+                        Reset_Incremental_PI_State();
+                    } else if (ks == USEKEY_single_click && cal_state > 0U && cal_state < 4U) {
+                        /* 测试中: 立即中止 */
+                        cal_state = 0U; cal_step = 0U; cal_elapsed_ms = 0U;
+                        Set_PWM(0, 0);
+                        MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
+                        Reset_Incremental_PI_State();
+                    } else if (ks == USEKEY_single_click && cal_state == 4U) {
+                        /* DONE: 重新开始 */
+                        cal_state = 1U; cal_step = 0U; cal_elapsed_ms = 0U;
+                        cal_done_cycle = 0U; cal_display_step = 0U;
+                        vs_cal_completed = 0U;
+                        Reset_Incremental_PI_State();
+                    }
+                    /* 双击在此模式中被忽略, 不切换Run_Mode */
+                    (void)cal_prev_stop;
+                }
+
+                /* Flag_Stop停车 */
+                if (Flag_Stop != 0U) {
+                    cal_state = 0U; cal_step = 0U; cal_elapsed_ms = 0U;
+                    Set_PWM(0, 0);
+                    MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
+                    Reset_Incremental_PI_State();
+                    return;
+                }
+
+                /* 状态机 */
+                switch (cal_state) {
+                case 0U: /* IDLE */
+                    Set_PWM(0, 0);
+                    MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
+                    break;
+
+                case 1U: /* SETTLE */
+                    pwm_raw = (uint16_t)((uint32_t)CAL_PWM_PERIOD * cal_pwm_percent[cal_step] / 100U);
+                    MotorA.Motor_Pwm = (float)pwm_raw; MotorB.Motor_Pwm = (float)pwm_raw;
+                    Set_PWM((int)pwm_raw, (int)pwm_raw);
+                    cal_elapsed_ms += 5U;
+                    if (cal_elapsed_ms >= CAL_SETTLE_MS) {
+                        cal_state = 2U; cal_elapsed_ms = 0U;
+                        cal_irq_start_left  = encoder_diag_irq_left;
+                        cal_irq_start_right = encoder_diag_irq_right;
+                    }
+                    break;
+
+                case 2U: /* MEASURE */
+                    pwm_raw = (uint16_t)((uint32_t)CAL_PWM_PERIOD * cal_pwm_percent[cal_step] / 100U);
+                    MotorA.Motor_Pwm = (float)pwm_raw; MotorB.Motor_Pwm = (float)pwm_raw;
+                    Set_PWM((int)pwm_raw, (int)pwm_raw);
+                    cal_elapsed_ms += 5U;
+                    if (cal_elapsed_ms >= CAL_MEASURE_MS) {
+                        int32_t left_d  = (int32_t)(encoder_diag_irq_left - cal_irq_start_left);
+                        int32_t right_d = (int32_t)(encoder_diag_irq_right - cal_irq_start_right);
+                        int16_t left_spd  = (int16_t)(left_d  * 1000U / (CAL_MEASURE_MS / 1000U) / 2U); /* /2: 平均 */
+                        int16_t right_spd = (int16_t)(right_d * 1000U / (CAL_MEASURE_MS / 1000U) / 2U);
+                        int16_t mean_spd  = (int16_t)(((int32_t)left_spd + (int32_t)right_spd) / 2);
+                        int16_t diff_pm   = 0;
+                        if (mean_spd != 0) diff_pm = (int16_t)(((int32_t)right_spd - (int32_t)left_spd) * 1000 / (int32_t)mean_spd);
+
+                        cal_left_delta_r[cal_step]  = left_d;
+                        cal_right_delta_r[cal_step] = right_d;
+                        cal_left_speed[cal_step]    = left_spd;
+                        cal_right_speed[cal_step]   = right_spd;
+                        cal_diff_permille[cal_step] = diff_pm;
+
+                        cal_state = 3U; cal_elapsed_ms = 0U;
+                    }
+                    break;
+
+                case 3U: /* PAUSE */
+                    Set_PWM(0, 0);
+                    MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
+                    cal_elapsed_ms += 5U;
+                    if (cal_elapsed_ms >= CAL_PAUSE_MS) {
+                        cal_step++;
+                        if (cal_step >= 4U) {
+                            cal_state = 4U; vs_cal_completed = 1U;
+                        } else {
+                            cal_state = 1U; cal_elapsed_ms = 0U;
+                        }
+                    }
+                    break;
+
+                case 4U: /* DONE */
+                    Set_PWM(0, 0);
+                    MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
+                    /* OLED循环显示4组结果 */
+                    cal_done_cycle++;
+                    if (cal_done_cycle >= 30U) { /* ~150ms per step */
+                        cal_done_cycle = 0U;
+                        cal_display_step = (cal_display_step + 1U) & 0x03U;
+                    }
+                    break;
+                }
+
+                /* 诊断变量更新 */
+                vs_cal_state      = cal_state;
+                vs_cal_step       = cal_step;
+                vs_cal_elapsed_ms = cal_elapsed_ms;
+                vs_cal_pwm_raw    = (cal_state == 1U || cal_state == 2U)
+                    ? (uint16_t)((uint32_t)CAL_PWM_PERIOD * cal_pwm_percent[cal_step] / 100U) : 0U;
+                vs_cal_left_spd   = (cal_state == 2U)
+                    ? (int16_t)((int32_t)(encoder_diag_irq_left - cal_irq_start_left) * 200U / 2U) : 0;
+                vs_cal_right_spd  = (cal_state == 2U)
+                    ? (int16_t)((int32_t)(encoder_diag_irq_right - cal_irq_start_right) * 200U / 2U) : 0;
+                vs_cal_left_cnt   = (int32_t)(encoder_diag_irq_left - (cal_state == 2U ? cal_irq_start_left : 0U));
+                vs_cal_right_cnt  = (int32_t)(encoder_diag_irq_right - (cal_state == 2U ? cal_irq_start_right : 0U));
+                vs_cal_diff       = (cal_state == 4U) ? cal_diff_permille[cal_display_step] : 0;
+
+                (void)batt_v;
+                return; /* 跳过后续所有正式控制 */
+            }
+#else
             /* 根据运行模式选择控制方式 */
             if (Run_Mode == 0) {
                 Get_RC();               // APP遥控模式
@@ -811,6 +977,7 @@ void TIMER_0_INST_IRQHandler(void) {
                     }
                 }
             }
+#endif /* MOTOR_EQUAL_PWM_CAL_ENABLE */
 
             /* === 统一状态耗时统计 ===
              * 时间源: timer0_isr_count (200Hz, ×5=ms)。
