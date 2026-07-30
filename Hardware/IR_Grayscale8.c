@@ -1892,7 +1892,7 @@ volatile uint16_t oval_v2_disp_clip  = 0U;
 
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
- * 锚点: |error|=0→235, 20→210, 40→180, ≥60→150
+ * 锚点: |error|=0→225, 20→200, 40→168, ≥60→130
  * slew: 降速≤15/样本, 升速≤5/样本
  *==========================================================================*/
 static float oval_v2_sqrtf(float x)
@@ -2106,13 +2106,11 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 4.37f;  /* CENTER 0.95保留 */
-        } else if (abs_x10_f < 40.0f) {
-            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (3.13f / 20.0f);
-        } else if (abs_x10_f < 60.0f) {
-            kp_eff = 7.5f + (abs_x10_f - 40.0f) * (-0.5f / 20.0f);
+            kp_eff = 4.37f;  /* 4.6×19/20, -5%柔化 */
+        } else if (abs_x10_f < 50.0f) {
+            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (1.63f / 30.0f);
         } else {
-            kp_eff = 7.0f;
+            kp_eff = 6.0f;
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
@@ -2172,15 +2170,15 @@ void Gray8_OvalTrack_V2(void)
             int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float abs_err = (float)abs_x10 / 10.0f;
 
-            /* 四锚点线性插值: 0→235, 2→210, 4→180, ≥6→150 */
+            /* 四锚点线性插值: 0→225, 2→200, 4→168, ≥6→130 */
             if (abs_err >= 6.0f) {
-                base_desired = 150.0f;
+                base_desired = 130.0f;
             } else if (abs_err >= 4.0f) {
-                base_desired = 180.0f + (150.0f - 180.0f) * (abs_err - 4.0f) / 2.0f;
+                base_desired = 168.0f + (130.0f - 168.0f) * (abs_err - 4.0f) / 2.0f;
             } else if (abs_err >= 2.0f) {
-                base_desired = 210.0f + (180.0f - 210.0f) * (abs_err - 2.0f) / 2.0f;
+                base_desired = 200.0f + (168.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
             } else {
-                base_desired = 235.0f + (210.0f - 235.0f) * abs_err / 2.0f;
+                base_desired = 225.0f + (200.0f - 225.0f) * abs_err / 2.0f;
             }
 
             /* 非对称slew: 降速≤15/样本, 升速≤5/样本 */
