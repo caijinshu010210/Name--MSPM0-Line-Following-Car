@@ -1732,10 +1732,34 @@ skip_center_catchup: ;
  *==========================================================================*/
 #define OVAL_Q2_AUTO_STOP_ENABLE  0U   /* 0=关闭, 用于OVL调参 */
 
+/*==========================================================================
+ * Curve Bias: 持续同向弯道偏置
+ * 只在连续同向大误差确认后生效, 方向翻转或丢线立即清零
+ *==========================================================================*/
+#define OVAL_CURVE_BIAS_ENABLE           1U
+#define OVAL_CURVE_BIAS_ENTER_X10        35    /* 进入门槛 |error_x10| */
+#define OVAL_CURVE_BIAS_RELEASE_X10      20    /* 释放门槛 |error_x10| */
+#define OVAL_CURVE_BIAS_CONFIRM_SAMPLES  8U    /* 连续同向扫描确认数 */
+#define OVAL_CURVE_BIAS_MAX              8.0f  /* 最大偏置 mm/s */
+#define OVAL_CURVE_BIAS_RAMP_UP          2.0f  /* 每扫描增加 mm/s */
+#define OVAL_CURVE_BIAS_RAMP_DOWN        4.0f  /* 每扫描减少 mm/s */
+
 /* OVL逐扫描序号 (始终可用, 不受Q2宏控制) */
 static uint32_t oval_v2_scan_seq   = 0U;    /* 每次完整Gray8_ReadAll递增 */
 static uint32_t d_prev_sample_seq  = 0U;    /* D项独立门控 */
 volatile uint32_t oval_v2_diag_scan_seq = 0U; /* OLED/Watch诊断 */
+
+/* Curve Bias 状态变量 */
+static int8_t   oval_bias_sign         = 0;    /* 当前偏置方向 +1/-1/0 */
+static uint8_t  oval_bias_confirm_cnt  = 0U;   /* 同向确认计数 */
+static uint8_t  oval_bias_active       = 0U;   /* 偏置已激活 */
+static float    oval_bias_magnitude    = 0.0f; /* 偏置绝对值 mm/s */
+
+/* Curve Bias 诊断变量 */
+volatile float    oval_curve_bias              = 0.0f;  /* 当前偏置值(带符号) */
+volatile uint8_t  oval_curve_bias_active       = 0U;
+volatile uint8_t  oval_curve_bias_confirm_cnt  = 0U;
+volatile uint16_t oval_curve_bias_entry_count  = 0U;
 
 /* 编码器累计IRQ计数 (定义在encoder.c, 用于距离计算) */
 extern volatile uint32_t encoder_diag_irq_left;
@@ -2068,6 +2092,14 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_clip  = 0U;
         oval_v2_scan_seq   = 0U;
         d_prev_sample_seq  = 0U;
+        oval_bias_sign         = 0;
+        oval_bias_confirm_cnt  = 0U;
+        oval_bias_active       = 0U;
+        oval_bias_magnitude    = 0.0f;
+        oval_curve_bias        = 0.0f;
+        oval_curve_bias_active = 0U;
+        oval_curve_bias_confirm_cnt = 0U;
+        oval_curve_bias_entry_count = 0U;
 #if OVAL_Q2_AUTO_STOP_ENABLE
         oval_q2_state              = Q2_STATE_WAIT_START_CLEAR;
         oval_q2_finish_pattern     = 0U;
@@ -2269,6 +2301,70 @@ void Gray8_OvalTrack_V2(void)
     }
 #endif /* OVAL_Q2_AUTO_STOP_ENABLE */
 
+#if OVAL_CURVE_BIAS_ENABLE
+    /* Curve Bias: 持续同向弯道偏置 (新OVL扫描时更新) */
+    if (oval_v2_scan_seq != d_prev_sample_seq) {
+        /* 仅在D项也会更新的同一扫描中执行, 保证每扫描只处理一次 */
+        if (active_count == 0U) {
+            /* 丢线: 立即清零 */
+            oval_bias_sign = 0;
+            oval_bias_confirm_cnt = 0U;
+            oval_bias_active = 0U;
+            oval_bias_magnitude = 0.0f;
+            oval_curve_bias = 0.0f;
+            oval_curve_bias_active = 0U;
+            oval_curve_bias_confirm_cnt = 0U;
+        } else {
+            int16_t abs_err_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            int8_t cur_sign = (error_x10 > 0) ? 1 : ((error_x10 < 0) ? -1 : 0);
+
+            if (!oval_bias_active) {
+                /* 未激活: 等待连续同向确认 */
+                if (cur_sign != 0 && abs_err_x10 >= OVAL_CURVE_BIAS_ENTER_X10 &&
+                    (oval_bias_sign == 0 || cur_sign == oval_bias_sign)) {
+                    oval_bias_sign = cur_sign;
+                    oval_bias_confirm_cnt++;
+                    if (oval_bias_confirm_cnt >= OVAL_CURVE_BIAS_CONFIRM_SAMPLES) {
+                        oval_bias_active = 1U;
+                        oval_bias_magnitude = 0.0f;
+                        oval_curve_bias_entry_count++;
+                    }
+                } else {
+                    /* 方向改变或误差不足: 清零确认 */
+                    oval_bias_sign = cur_sign;
+                    oval_bias_confirm_cnt = 0U;
+                }
+            } else {
+                /* 已激活 */
+                if (cur_sign != oval_bias_sign) {
+                    /* 方向翻转: 立即清零 */
+                    oval_bias_sign = 0;
+                    oval_bias_confirm_cnt = 0U;
+                    oval_bias_active = 0U;
+                    oval_bias_magnitude = 0.0f;
+                } else if (abs_err_x10 >= OVAL_CURVE_BIAS_RELEASE_X10) {
+                    /* 同向且超过释放门槛: 继续增加 */
+                    oval_bias_magnitude += OVAL_CURVE_BIAS_RAMP_UP;
+                    if (oval_bias_magnitude > OVAL_CURVE_BIAS_MAX)
+                        oval_bias_magnitude = OVAL_CURVE_BIAS_MAX;
+                } else {
+                    /* 同向但低于释放门槛: 快速释放 */
+                    oval_bias_magnitude -= OVAL_CURVE_BIAS_RAMP_DOWN;
+                    if (oval_bias_magnitude <= 0.0f) {
+                        oval_bias_magnitude = 0.0f;
+                        oval_bias_active = 0U;
+                        oval_bias_sign = 0;
+                        oval_bias_confirm_cnt = 0U;
+                    }
+                }
+            }
+            oval_curve_bias = (float)oval_bias_sign * oval_bias_magnitude;
+            oval_curve_bias_active = oval_bias_active;
+            oval_curve_bias_confirm_cnt = oval_bias_confirm_cnt;
+        }
+    }
+#endif /* OVAL_CURVE_BIAS_ENABLE */
+
     /* 丢线处理 */
     if (active_count == 0U) {
         lost_cycles++;
@@ -2358,12 +2454,13 @@ void Gray8_OvalTrack_V2(void)
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
             kp_eff = 4.37f;
-        } else if (abs_x10_f < 40.0f) {
-            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (1.63f / 20.0f);
+        } else if (abs_x10_f < 50.0f) {
+            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (1.63f / 30.0f);
         } else {
             kp_eff = 6.0f;
         }
-        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered
+                   + oval_curve_bias;  /* 持续弯道偏置 */
     }
     if (correction >  OVAL_MAX_CORRECTION) {
         stat_clip++;

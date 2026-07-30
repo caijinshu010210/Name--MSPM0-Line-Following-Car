@@ -21,7 +21,7 @@ void oled_show(void) {
 
     /* 第1行: 小车模式 + 固件标识 + 运行模式 */
     OLED_ShowString(0, 0, "GRAY");
-    OLED_ShowString(48, 0, (const uint8_t *)"P40");
+    OLED_ShowString(48, 0, (const uint8_t *)"CB8");
 
     if (Run_Mode == 0)       OLED_ShowString(90, 0, "APP");
     else if (Run_Mode == 1)  OLED_ShowString(90, 0, "IRF");
@@ -106,11 +106,12 @@ void oled_show(void) {
     OLED_ShowNumber(19, 50, (int)Voltage, 2, 12);
     OLED_ShowNumber(39, 50, (u16)(Voltage * 10) % 10, 2, 12);
     if (Run_Mode == 2) {
-        /* 行6: OVL统计 LOST/CLIP */
-        OLED_ShowString(72, 50, (const uint8_t *)"L");
-        OLED_ShowNumber(78, 50, oval_v2_disp_lost, 2, 12);
-        OLED_ShowString(94, 50, (const uint8_t *)"C");
-        OLED_ShowNumber(100, 50, oval_v2_disp_clip, 2, 12);
+        /* 行6: LOST/CLIP BIAS/ENTRY */
+        int16_t bias_abs = (int16_t)(oval_curve_bias >= 0.0f ? oval_curve_bias : -oval_curve_bias);
+        OLED_ShowString(68, 50, (const uint8_t *)"B");
+        OLED_ShowNumber(76, 50, (uint16_t)bias_abs, 2, 12);
+        OLED_ShowString(88, 50, (const uint8_t *)"E");
+        OLED_ShowNumber(96, 50, oval_curve_bias_entry_count, 2, 12);
     } else {
         if (Flag_Stop)   OLED_ShowString(95, 50, "OFF");
         if (!Flag_Stop)  OLED_ShowString(95, 50, "ON ");
