@@ -1790,6 +1790,7 @@ volatile uint8_t  oval_q2_stop_stable_cnt    = 0U;    /* 停止稳定计数 */
 volatile uint8_t  oval_q2_stop_timeout       = 0U;    /* 超时兜底标志 */
 volatile uint32_t oval_q2_stop_enter_ms      = 0U;    /* 进入STOPPING时的run_ms快照 */
 volatile uint8_t  oval_q2_prev_flag_stop     = 1U;    /* Flag_Stop边沿检测 */
+static  uint32_t  q2_prev_sample_seq         = 0U;    /* Q2独立sample_seq门控 */
 
 #endif /* OVAL_Q2_AUTO_STOP_ENABLE */
 
@@ -2063,6 +2064,7 @@ void Gray8_OvalTrack_V2(void)
         oval_q2_stop_stable_cnt    = 0U;
         oval_q2_stop_timeout       = 0U;
         oval_q2_stop_enter_ms      = 0U;
+        q2_prev_sample_seq         = 0U;
 #endif
     }
 
@@ -2076,7 +2078,7 @@ void Gray8_OvalTrack_V2(void)
     /* Q2 距离更新和启动边沿检测 */
     {
         uint32_t irq_now = encoder_diag_irq_left + encoder_diag_irq_right;
-        oval_q2_distance_mm = (float)(irq_now - oval_q2_irq_start) * OVAL_Q2_MM_PER_IRQ;
+        oval_q2_distance_mm = 0.5f * (float)(irq_now - oval_q2_irq_start) * OVAL_Q2_MM_PER_IRQ;
 
         /* Flag_Stop 下降沿: 停车→运行, 初始化Q2 */
         if (Flag_Stop == 0U && oval_q2_prev_flag_stop != 0U) {
@@ -2094,18 +2096,54 @@ void Gray8_OvalTrack_V2(void)
             oval_q2_irq_finish_detect  = 0U;
             oval_q2_irq_stop_command   = 0U;
             oval_q2_irq_stop_actual    = 0U;
+            q2_prev_sample_seq         = 0U;
         }
         oval_q2_prev_flag_stop = Flag_Stop;
     }
+#endif /* OVAL_Q2_AUTO_STOP_ENABLE - 距离更新和启动边沿 */
 
-    /* Q2 终点图案检测 (只在新sample_seq时更新) */
-    if (sensor_frame.sample_seq != prev_sample_seq && active_count > 0U) {
-        uint8_t left_ok  = (uint8_t)(active_count > 0) &&
-                           ((uint8_t)((gray_line[0]||gray_line[1]||gray_line[2]||gray_line[3]) ? 1U : 0U));
-        uint8_t right_ok = (uint8_t)(active_count > 0) &&
-                           ((uint8_t)((gray_line[4]||gray_line[5]||gray_line[6]||gray_line[7]) ? 1U : 0U));
-        oval_q2_finish_pattern =
-            ((uint8_t)active_count >= OVAL_Q2_FINISH_MIN_ACTIVE && left_ok && right_ok) ? 1U : 0U;
+
+    /* Flag_Stop停车: 冻结遥测, 跳过循迹, 电机=0 */
+    if (Flag_Stop != 0U) {
+        base_cmd = 0.0f;
+        MotorA.Target_Encoder = 0.0f;
+        MotorB.Target_Encoder = 0.0f;
+        gray_track_left_cmd   = 0.0f;
+        gray_track_right_cmd  = 0.0f;
+        gray_track_correction = 0.0f;
+        gray_dynamic_base_speed = 0.0f;
+        gray_line_lost = 1U;
+        return;
+    }
+
+    /* 读取传感器 */
+    Gray8_ReadAll(buf);
+
+    /* 计算加权误差 */
+    for (i = 0; i < 8; i++) {
+        if (buf[i] != 0U) {
+            gray_line[i] = buf[i];
+            weighted_sum += gray_weights[i];
+            active_count++;
+        } else {
+            gray_line[i] = 0U;
+        }
+    }
+    gray_active_count = active_count;
+
+#if OVAL_Q2_AUTO_STOP_ENABLE
+    /* Q2 终点图案检测 (在传感器读取完成后, 使用独立sample_seq门控) */
+    if (sensor_frame.sample_seq != q2_prev_sample_seq) {
+        q2_prev_sample_seq = sensor_frame.sample_seq;
+
+        /* 更新终点图案: 需要足够有效传感器 + 左右各至少1个 */
+        if (active_count >= (int32_t)OVAL_Q2_FINISH_MIN_ACTIVE) {
+            uint8_t left_ok  = (gray_line[0]||gray_line[1]||gray_line[2]||gray_line[3]) ? 1U : 0U;
+            uint8_t right_ok = (gray_line[4]||gray_line[5]||gray_line[6]||gray_line[7]) ? 1U : 0U;
+            oval_q2_finish_pattern = (left_ok && right_ok) ? 1U : 0U;
+        } else {
+            oval_q2_finish_pattern = 0U;
+        }
 
         switch (oval_q2_state) {
         case Q2_STATE_WAIT_START_CLEAR:
@@ -2147,34 +2185,6 @@ void Gray8_OvalTrack_V2(void)
         }
     }
 #endif /* OVAL_Q2_AUTO_STOP_ENABLE */
-
-    /* Flag_Stop停车: 冻结遥测, 跳过循迹, 电机=0 */
-    if (Flag_Stop != 0U) {
-        base_cmd = 0.0f;
-        MotorA.Target_Encoder = 0.0f;
-        MotorB.Target_Encoder = 0.0f;
-        gray_track_left_cmd   = 0.0f;
-        gray_track_right_cmd  = 0.0f;
-        gray_track_correction = 0.0f;
-        gray_dynamic_base_speed = 0.0f;
-        gray_line_lost = 1U;
-        return;
-    }
-
-    /* 读取传感器 */
-    Gray8_ReadAll(buf);
-
-    /* 计算加权误差 */
-    for (i = 0; i < 8; i++) {
-        if (buf[i] != 0U) {
-            gray_line[i] = buf[i];
-            weighted_sum += gray_weights[i];
-            active_count++;
-        } else {
-            gray_line[i] = 0U;
-        }
-    }
-    gray_active_count = active_count;
 
     /* 丢线处理 */
     if (active_count == 0U) {
@@ -2378,7 +2388,7 @@ void Gray8_OvalTrack_V2(void)
         switch (oval_q2_state) {
         case Q2_STATE_APPROACH_STOP: {
             uint32_t irq_now = encoder_diag_irq_left + encoder_diag_irq_right;
-            float dist_since_finish = (float)(irq_now - oval_q2_irq_finish_detect)
+            float dist_since_finish = 0.5f * (float)(irq_now - oval_q2_irq_finish_detect)
                                       * OVAL_Q2_MM_PER_IRQ;
             /* 低速循线接近停车线 */
             if (base_cmd > OVAL_Q2_APPROACH_SPEED_MM_S) {
@@ -2411,6 +2421,7 @@ void Gray8_OvalTrack_V2(void)
                 oval_q2_irq_stop_actual = encoder_diag_irq_left + encoder_diag_irq_right;
                 oval_q2_finish_time_ms = oval_v2_run_ms;
                 oval_q2_completed = 1U;
+                oval_v2_running = 0U;  /* 冻结OLED时间显示 */
             }
             /* 超时兜底 */
             if (oval_q2_stop_timeout == 0U &&
@@ -2419,6 +2430,7 @@ void Gray8_OvalTrack_V2(void)
                 oval_q2_irq_stop_actual = encoder_diag_irq_left + encoder_diag_irq_right;
                 oval_q2_finish_time_ms = oval_v2_run_ms;
                 oval_q2_completed = 1U;
+                oval_v2_running = 0U;  /* 冻结OLED时间显示 */
                 oval_q2_stop_timeout = 1U;
             }
             break;
