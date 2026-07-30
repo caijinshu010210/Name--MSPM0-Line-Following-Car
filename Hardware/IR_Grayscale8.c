@@ -2069,7 +2069,6 @@ void Gray8_OvalTrack_V2(void)
             oval_v2_running   = 1U;  /* 恢复计时, 不复位 */
         }
         error_x10 = (int16_t)(weighted_sum * 10 / active_count);
-        prev_error = (float)error_x10;
     }
 
     /* 仅在新样本到达时计算D项(一阶低通滤波) */
@@ -2098,6 +2097,7 @@ void Gray8_OvalTrack_V2(void)
             if (d_raw < -30.0f) d_raw = -30.0f;
             d_filtered += 0.25f * (d_raw - d_filtered);
         }
+        prev_error = (float)error_x10;
         prev_sample_seq = sensor_frame.sample_seq;
     }
 
