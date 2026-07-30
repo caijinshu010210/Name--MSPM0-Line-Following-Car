@@ -43,54 +43,49 @@ void oled_show(void) {
 #if MOTOR_EQUAL_PWM_CAL_ENABLE
     /* ===== 机械校准OLED页面 ===== */
     {
-        static uint8_t cal_show_step = 0U;
-        static uint16_t cal_show_cnt = 0U;
-        uint8_t pct = cal_pwm_percent[cal_show_step];
-
         /* 行0: MCAL S<state> N<step> */
         OLED_ShowString(0, 0, (const uint8_t *)"MCAL");
         OLED_ShowString(40, 0, (const uint8_t *)"S");
         OLED_ShowNumber(48, 0, vs_cal_state, 1, 12);
         OLED_ShowString(60, 0, (const uint8_t *)"N");
-        OLED_ShowNumber(68, 0, (vs_cal_state == 4U) ? cal_show_step : vs_cal_step, 1, 12);
+        OLED_ShowNumber(68, 0, vs_cal_step, 1, 12);
 
         if (vs_cal_state == 4U) {
-            /* DONE: 循环显示4组锁存结果 */
-            OLED_ShowString(0, 10, (const uint8_t *)"PWM");
-            OLED_ShowNumber(30, 10, pct, 2, 12);
-            OLED_ShowString(48, 10, (const uint8_t *)"%");
-
-            if (cal_result_valid[cal_show_step] == 0U) {
-                /* 无效结果 */
-                OLED_ShowString(0, 20, (const uint8_t *)"ERR");
-            } else {
-                /* 行2: NL 左轮脉冲 */
-                OLED_ShowString(0, 20, (const uint8_t *)"NL");
-                OLED_ShowNumber(18, 20, (uint32_t)(cal_left_delta_r[cal_show_step] >= 0 ? cal_left_delta_r[cal_show_step] : -cal_left_delta_r[cal_show_step]), 5, 12);
-
-                /* 行3: NR 右轮脉冲 */
-                OLED_ShowString(0, 30, (const uint8_t *)"NR");
-                OLED_ShowNumber(18, 30, (uint32_t)(cal_right_delta_r[cal_show_step] >= 0 ? cal_right_delta_r[cal_show_step] : -cal_right_delta_r[cal_show_step]), 5, 12);
-
-                /* 行4: D% (D正=右轮快) */
-                OLED_ShowString(0, 40, (const uint8_t *)"D");
-                {
-                    int32_t d = cal_diff_permille[cal_show_step];
-                    uint32_t d_abs = (uint32_t)(d >= 0 ? d : -d);
-                    if (d >= 0) OLED_ShowString(10, 40, (const uint8_t *)"+");
-                    else        OLED_ShowString(10, 40, (const uint8_t *)"-");
-                    OLED_ShowNumber(18, 40, d_abs / 10, 3, 12);
-                    OLED_ShowString(42, 40, (const uint8_t *)".");
-                    OLED_ShowNumber(48, 40, d_abs % 10, 1, 12);
-                    OLED_ShowString(56, 40, (const uint8_t *)"%");
+            /* DONE: 一屏显示全部四档结果 */
+            uint8_t row;
+            for (row = 0; row < 4U; row++) {
+                uint8_t y = (uint8_t)(10 + row * 10);
+                /* 行格式: <N>:<PWM> <NL> <NR> <D_permille> */
+                OLED_ShowNumber(0, y, row, 1, 12);
+                OLED_ShowString(8, y, (const uint8_t *)":");
+                OLED_ShowNumber(16, y, cal_pwm_percent[row], 2, 12);
+                if (cal_result_valid[row] == 0U) {
+                    OLED_ShowString(36, y, (const uint8_t *)"ERR");
+                } else {
+                    uint32_t nl = (uint32_t)(cal_left_delta_r[row] >= 0 ? cal_left_delta_r[row] : -cal_left_delta_r[row]);
+                    uint32_t nr = (uint32_t)(cal_right_delta_r[row] >= 0 ? cal_right_delta_r[row] : -cal_right_delta_r[row]);
+                    if (nl > 9999U) nl = 9999U;
+                    if (nr > 9999U) nr = 9999U;
+                    OLED_ShowNumber(36, y, nl, 4, 12);
+                    OLED_ShowNumber(68, y, nr, 4, 12);
+                    {
+                        int32_t d = cal_diff_permille[row];
+                        int32_t d_abs = (d >= 0) ? d : -d;
+                        if (d_abs > 9999) d_abs = 9999;
+                        if (d >= 0) OLED_ShowString(96, y, (const uint8_t *)"+");
+                        else        OLED_ShowString(96, y, (const uint8_t *)"-");
+                        OLED_ShowNumber(102, y, (uint32_t)d_abs, 3, 12);
+                    }
                 }
             }
-
-            cal_show_cnt++;
-            if (cal_show_cnt >= 300U) {
-                cal_show_cnt = 0U;
-                cal_show_step = (cal_show_step + 1U) & 0x03U;
-            }
+            /* 行5: D=R-L V<电压> */
+            OLED_ShowString(0, 50, (const uint8_t *)"D=R-L");
+            OLED_ShowString(48, 50, (const uint8_t *)"V");
+            OLED_ShowNumber(56, 50, (int)Voltage, 2, 12);
+            OLED_ShowString(72, 50, (const uint8_t *)".");
+            OLED_ShowNumber(78, 50, (u16)(Voltage * 10) % 10, 1, 12);
+            OLED_Refresh_Gram();
+            return;
         } else {
             /* 测试中: 实时显示当前档位 */
             OLED_ShowString(0, 10, (const uint8_t *)"PWM");
@@ -112,8 +107,6 @@ void oled_show(void) {
         OLED_ShowNumber(10, 50, (int)Voltage, 2, 12);
         OLED_ShowString(26, 50, (const uint8_t *)".");
         OLED_ShowNumber(32, 50, (u16)(Voltage * 10) % 10, 1, 12);
-
-        cal_show_step = cal_show_step; /* suppress unused warning */
     }
     OLED_Refresh_Gram();
     return;
