@@ -27,10 +27,13 @@ extern volatile int32_t  vs_cal_left_cnt;
 extern volatile int32_t  vs_cal_right_cnt;
 extern volatile int16_t  vs_cal_diff;
 extern volatile uint16_t vs_cal_completed;
-extern volatile int16_t  cal_left_speed[4];
-extern volatile int16_t  cal_right_speed[4];
-extern volatile int16_t  cal_diff_permille[4];
+extern volatile int32_t  cal_diff_permille[4];  /* D_permille: (R-L)*2000/(R+L) */
 extern volatile uint16_t cal_pwm_percent[4];
+extern volatile uint8_t  cal_result_valid[4];
+extern volatile int32_t  cal_left_delta_r[4];
+extern volatile int32_t  cal_right_delta_r[4];
+extern volatile uint32_t encoder_diag_irq_left;
+extern volatile uint32_t encoder_diag_irq_right;
 #endif
 
 void oled_show(void) {
@@ -41,7 +44,7 @@ void oled_show(void) {
     /* ===== 机械校准OLED页面 ===== */
     {
         static uint8_t cal_show_step = 0U;
-        static uint8_t cal_show_cnt  = 0U;
+        static uint16_t cal_show_cnt = 0U;
         uint8_t pct = cal_pwm_percent[cal_show_step];
 
         /* 行0: MCAL S<state> N<step> */
@@ -57,29 +60,34 @@ void oled_show(void) {
             OLED_ShowNumber(30, 10, pct, 2, 12);
             OLED_ShowString(48, 10, (const uint8_t *)"%");
 
-            /* 行2: L速度 */
-            OLED_ShowString(0, 20, (const uint8_t *)"L");
-            OLED_ShowNumber(10, 20, (uint16_t)(cal_left_speed[cal_show_step] >= 0 ? cal_left_speed[cal_show_step] : -cal_left_speed[cal_show_step]), 4, 12);
+            if (cal_result_valid[cal_show_step] == 0U) {
+                /* 无效结果 */
+                OLED_ShowString(0, 20, (const uint8_t *)"ERR");
+            } else {
+                /* 行2: NL 左轮脉冲 */
+                OLED_ShowString(0, 20, (const uint8_t *)"NL");
+                OLED_ShowNumber(18, 20, (uint32_t)(cal_left_delta_r[cal_show_step] >= 0 ? cal_left_delta_r[cal_show_step] : -cal_left_delta_r[cal_show_step]), 5, 12);
 
-            /* 行3: R速度 */
-            OLED_ShowString(0, 30, (const uint8_t *)"R");
-            OLED_ShowNumber(10, 30, (uint16_t)(cal_right_speed[cal_show_step] >= 0 ? cal_right_speed[cal_show_step] : -cal_right_speed[cal_show_step]), 4, 12);
+                /* 行3: NR 右轮脉冲 */
+                OLED_ShowString(0, 30, (const uint8_t *)"NR");
+                OLED_ShowNumber(18, 30, (uint32_t)(cal_right_delta_r[cal_show_step] >= 0 ? cal_right_delta_r[cal_show_step] : -cal_right_delta_r[cal_show_step]), 5, 12);
 
-            /* 行4: D差异率 */
-            OLED_ShowString(0, 40, (const uint8_t *)"D");
-            {
-                int16_t d = cal_diff_permille[cal_show_step];
-                uint16_t d_abs = (uint16_t)(d >= 0 ? d : -d);
-                if (d >= 0) OLED_ShowString(10, 40, (const uint8_t *)"+");
-                else        OLED_ShowString(10, 40, (const uint8_t *)"-");
-                OLED_ShowNumber(18, 40, d_abs / 10, 2, 12);
-                OLED_ShowString(30, 40, (const uint8_t *)".");
-                OLED_ShowNumber(36, 40, d_abs % 10, 1, 12);
-                OLED_ShowString(44, 40, (const uint8_t *)"%");
+                /* 行4: D% (D正=右轮快) */
+                OLED_ShowString(0, 40, (const uint8_t *)"D");
+                {
+                    int32_t d = cal_diff_permille[cal_show_step];
+                    uint32_t d_abs = (uint32_t)(d >= 0 ? d : -d);
+                    if (d >= 0) OLED_ShowString(10, 40, (const uint8_t *)"+");
+                    else        OLED_ShowString(10, 40, (const uint8_t *)"-");
+                    OLED_ShowNumber(18, 40, d_abs / 10, 3, 12);
+                    OLED_ShowString(42, 40, (const uint8_t *)".");
+                    OLED_ShowNumber(48, 40, d_abs % 10, 1, 12);
+                    OLED_ShowString(56, 40, (const uint8_t *)"%");
+                }
             }
 
             cal_show_cnt++;
-            if (cal_show_cnt >= 30U) {
+            if (cal_show_cnt >= 300U) {
                 cal_show_cnt = 0U;
                 cal_show_step = (cal_show_step + 1U) & 0x03U;
             }
@@ -90,19 +98,13 @@ void oled_show(void) {
             OLED_ShowString(48, 10, (const uint8_t *)"% R");
             OLED_ShowNumber(68, 10, vs_cal_pwm_raw, 4, 12);
 
-            /* 行2: L实时速度 */
-            OLED_ShowString(0, 20, (const uint8_t *)"L");
-            OLED_ShowNumber(10, 20, (uint16_t)(vs_cal_left_spd >= 0 ? vs_cal_left_spd : -vs_cal_left_spd), 4, 12);
+            /* 行2: HL 左轮中断累计 (IDLE时人工验证映射) */
+            OLED_ShowString(0, 20, (const uint8_t *)"HL");
+            OLED_ShowNumber(18, 20, (uint32_t)encoder_diag_irq_left, 5, 12);
 
-            /* 行3: R实时速度 */
-            OLED_ShowString(0, 30, (const uint8_t *)"R");
-            OLED_ShowNumber(10, 30, (uint16_t)(vs_cal_right_spd >= 0 ? vs_cal_right_spd : -vs_cal_right_spd), 4, 12);
-
-            /* 行4: 计数 */
-            OLED_ShowString(0, 40, (const uint8_t *)"NL");
-            OLED_ShowNumber(20, 40, (uint16_t)(vs_cal_left_cnt >= 0 ? vs_cal_left_cnt : -vs_cal_left_cnt), 5, 12);
-            OLED_ShowString(60, 40, (const uint8_t *)"NR");
-            OLED_ShowNumber(80, 40, (uint16_t)(vs_cal_right_cnt >= 0 ? vs_cal_right_cnt : -vs_cal_right_cnt), 5, 12);
+            /* 行3: HR 右轮中断累计 */
+            OLED_ShowString(0, 30, (const uint8_t *)"HR");
+            OLED_ShowNumber(18, 30, (uint32_t)encoder_diag_irq_right, 5, 12);
         }
 
         /* 行5: 电压 */

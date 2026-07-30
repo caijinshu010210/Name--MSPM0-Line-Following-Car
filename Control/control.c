@@ -161,9 +161,8 @@ volatile uint8_t  timing_lap_count           = 0U;
 /* 等PWM机械校准模式结果存储 (file-scope, OLED可读) */
 #if MOTOR_EQUAL_PWM_CAL_ENABLE
 volatile uint16_t cal_pwm_percent[4]    = {15, 20, 25, 30};
-volatile int16_t  cal_left_speed[4]     = {0, 0, 0, 0};
-volatile int16_t  cal_right_speed[4]    = {0, 0, 0, 0};
-volatile int16_t  cal_diff_permille[4]  = {0, 0, 0, 0};
+volatile int32_t  cal_diff_permille[4]  = {0, 0, 0, 0};  /* D_permille: (R-L)*2000/(R+L), 正=右轮快 */
+volatile uint8_t  cal_result_valid[4]   = {0, 0, 0, 0};
 volatile uint8_t  vs_cal_state      = 0U;
 volatile uint8_t  vs_cal_step       = 0U;
 volatile uint32_t vs_cal_elapsed_ms = 0U;
@@ -478,19 +477,29 @@ void TIMER_0_INST_IRQHandler(void) {
                     Set_PWM((int)pwm_raw, (int)pwm_raw);
                     cal_elapsed_ms += 5U;
                     if (cal_elapsed_ms >= CAL_MEASURE_MS) {
-                        int32_t left_d  = (int32_t)(encoder_diag_irq_left - cal_irq_start_left);
-                        int32_t right_d = (int32_t)(encoder_diag_irq_right - cal_irq_start_right);
-                        int16_t left_spd  = (int16_t)(left_d  * 1000U / (CAL_MEASURE_MS / 1000U) / 2U); /* /2: 平均 */
-                        int16_t right_spd = (int16_t)(right_d * 1000U / (CAL_MEASURE_MS / 1000U) / 2U);
-                        int16_t mean_spd  = (int16_t)(((int32_t)left_spd + (int32_t)right_spd) / 2);
-                        int16_t diff_pm   = 0;
-                        if (mean_spd != 0) diff_pm = (int16_t)(((int32_t)right_spd - (int32_t)left_spd) * 1000 / (int32_t)mean_spd);
+                        /* 原始脉冲增量 (uint32快照相减, 单调无回绕) */
+                        uint32_t left_raw  = encoder_diag_irq_left - cal_irq_start_left;
+                        uint32_t right_raw = encoder_diag_irq_right - cal_irq_start_right;
+                        int32_t left_d  = (int32_t)left_raw;
+                        int32_t right_d = (int32_t)right_raw;
+
+                        /* 差异率: D_permille = (R-L)*2000 / (R+L), D正=右轮快 */
+                        int64_t left64  = (int64_t)left_d;
+                        int64_t right64 = (int64_t)right_d;
+                        int64_t sum64   = left64 + right64;
+                        int32_t diff_pm = 0;
+                        if (sum64 > 0) {
+                            diff_pm = (int32_t)((right64 - left64) * 2000LL / sum64);
+                        }
+                        if (diff_pm > 9999) diff_pm = 9999;
+                        if (diff_pm < -9999) diff_pm = -9999;
 
                         cal_left_delta_r[cal_step]  = left_d;
                         cal_right_delta_r[cal_step] = right_d;
-                        cal_left_speed[cal_step]    = left_spd;
-                        cal_right_speed[cal_step]   = right_spd;
                         cal_diff_permille[cal_step] = diff_pm;
+                        cal_result_valid[cal_step] =
+                            (left_d > 10 && right_d > 10 && (diff_pm >= -1000 && diff_pm <= 1000))
+                            ? 1U : 0U;
 
                         cal_state = 3U; cal_elapsed_ms = 0U;
                     }
@@ -515,7 +524,7 @@ void TIMER_0_INST_IRQHandler(void) {
                     MotorA.Motor_Pwm = 0.0f; MotorB.Motor_Pwm = 0.0f;
                     /* OLED循环显示4组结果 */
                     cal_done_cycle++;
-                    if (cal_done_cycle >= 30U) { /* ~150ms per step */
+                    if (cal_done_cycle >= 300U) { /* ~1500ms per step */
                         cal_done_cycle = 0U;
                         cal_display_step = (cal_display_step + 1U) & 0x03U;
                     }
