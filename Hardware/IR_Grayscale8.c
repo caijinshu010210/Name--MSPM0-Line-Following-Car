@@ -1736,7 +1736,7 @@ skip_center_catchup: ;
  * Curve Bias: 持续同向弯道偏置
  * 只在连续同向大误差确认后生效, 方向翻转或丢线立即清零
  *==========================================================================*/
-#define OVAL_CURVE_BIAS_ENABLE           1U
+#define OVAL_CURVE_BIAS_ENABLE           0U   /* 暂时关闭, error时序修复后重新评估 */
 #define OVAL_CURVE_BIAS_ENTER_X10        35    /* 进入门槛 |error_x10| */
 #define OVAL_CURVE_BIAS_RELEASE_X10      20    /* 释放门槛 |error_x10| */
 #define OVAL_CURVE_BIAS_CONFIRM_SAMPLES  8U    /* 连续同向扫描确认数 */
@@ -1747,13 +1747,19 @@ skip_center_catchup: ;
 /*==========================================================================
  * Straight Trim: 直线段微小右转前馈, 抵消实车持续左偏
  *==========================================================================*/
-#define OVAL_STRAIGHT_TRIM_ENABLE            1U
+#define OVAL_STRAIGHT_TRIM_ENABLE            0U   /* 暂时关闭, error时序修复后重新评估 */
 #define OVAL_STRAIGHT_TRIM_ENTER_X10         10    /* 进入门槛 |error_x10| */
 #define OVAL_STRAIGHT_TRIM_EXIT_X10          18    /* 退出门槛 |error_x10| */
 #define OVAL_STRAIGHT_TRIM_CONFIRM_SAMPLES   10U   /* 连续同向扫描确认数 */
 #define OVAL_STRAIGHT_TRIM_CORRECTION         3.0f  /* 最大前馈 mm/s */
 #define OVAL_STRAIGHT_TRIM_RAMP_UP            0.5f  /* 每扫描增加 mm/s */
 #define OVAL_STRAIGHT_TRIM_RAMP_DOWN          1.0f  /* 每扫描减少 mm/s */
+
+/* 速度误差低通 + slew 平滑 */
+#define OVAL_SPEED_ERROR_FILTER_ALPHA  0.20f
+#define OVAL_BASE_SLEW_UP              2.0f   /* 升速 mm/s/样本 */
+#define OVAL_BASE_SLEW_DOWN            6.0f   /* 降速 mm/s/样本 */
+#define OVAL_CORRECTION_SLEW_STEP      4.0f   /* correction输出 slew mm/s/样本 */
 
 /* OVL逐扫描序号 (始终可用, 不受Q2宏控制) */
 static uint32_t oval_v2_scan_seq   = 0U;    /* 每次完整Gray8_ReadAll递增 */
@@ -1781,6 +1787,13 @@ static float    oval_st_value        = 0.0f;
 volatile float    oval_straight_trim_diag          = 0.0f;
 volatile uint8_t  oval_straight_trim_active_diag   = 0U;
 volatile uint16_t oval_straight_trim_entry_count   = 0U;
+
+/* 速度误差滤波 + correction slew 状态 */
+static float    oval_speed_error_filtered = 0.0f;
+static float    oval_correction_cmd      = 0.0f;
+volatile float  oval_speed_error_filtered_diag = 0.0f;
+volatile float  oval_correction_raw_diag  = 0.0f;
+volatile float  oval_correction_out_diag  = 0.0f;
 
 /* 编码器累计IRQ计数 (定义在encoder.c, 用于距离计算) */
 extern volatile uint32_t encoder_diag_irq_left;
@@ -2127,6 +2140,11 @@ void Gray8_OvalTrack_V2(void)
         oval_straight_trim_diag     = 0.0f;
         oval_straight_trim_active_diag = 0U;
         oval_straight_trim_entry_count = 0U;
+        oval_speed_error_filtered = 0.0f;
+        oval_speed_error_filtered_diag = 0.0f;
+        oval_correction_cmd      = 0.0f;
+        oval_correction_raw_diag = 0.0f;
+        oval_correction_out_diag = 0.0f;
 #if OVAL_Q2_AUTO_STOP_ENABLE
         oval_q2_state              = Q2_STATE_WAIT_START_CLEAR;
         oval_q2_finish_pattern     = 0U;
@@ -2234,6 +2252,14 @@ void Gray8_OvalTrack_V2(void)
     /* OVL逐扫描序号递增 (Gray8_ReadAll完成后) */
     oval_v2_scan_seq++;
     oval_v2_diag_scan_seq = oval_v2_scan_seq;
+
+    /* 立即计算本扫描真实error_x10 (所有后续功能使用) */
+    if (active_count > 0U) {
+        error_x10 = (int16_t)(weighted_sum * 10 / active_count);
+    } else {
+        /* 丢线搜索方向保持 */
+        error_x10 = (prev_error > 0.0f) ? 70 : -70;
+    }
 
 #if OVAL_Q2_AUTO_STOP_ENABLE
     /* Q2 终点图案检测 (使用独立scan_seq门控) */
@@ -2477,8 +2503,7 @@ void Gray8_OvalTrack_V2(void)
             gray_curve_subzone = 0;
             return;
         }
-        /* 短时丢线: 顺时针固定右转回搜 */
-        error_x10 = 70;
+        /* 短时丢线: 顺时针固定右转回搜 (error_x10已在上方赋值) */
         d_state_valid = 0U;
     } else {
         lost_cycles = 0U;
@@ -2486,7 +2511,7 @@ void Gray8_OvalTrack_V2(void)
             oval_v2_timed_out = 0U;
             oval_v2_running   = 1U;  /* 恢复计时, 不复位 */
         }
-        error_x10 = (int16_t)(weighted_sum * 10 / active_count);
+        /* error_x10已在上方赋值 */
     }
 
     /* 仅在新扫描到达时计算D项(一阶低通滤波, 使用OVL独立scan_seq) */
@@ -2530,17 +2555,22 @@ void Gray8_OvalTrack_V2(void)
         } else {
             kp_eff = 6.0f;
         }
-        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered
+        float correction_raw = kp_eff * ((float)error_x10 / 10.0f) + d_filtered
                    + oval_curve_bias    /* 持续弯道偏置 */
                    + oval_st_value;     /* 直线右转前馈 */
-    }
-    if (correction >  OVAL_MAX_CORRECTION) {
-        stat_clip++;
-        correction =  OVAL_MAX_CORRECTION;
-    }
-    if (correction < -OVAL_MAX_CORRECTION) {
-        stat_clip++;
-        correction = -OVAL_MAX_CORRECTION;
+        if (correction_raw >  OVAL_MAX_CORRECTION) { stat_clip++; correction_raw =  OVAL_MAX_CORRECTION; }
+        if (correction_raw < -OVAL_MAX_CORRECTION) { stat_clip++; correction_raw = -OVAL_MAX_CORRECTION; }
+        oval_correction_raw_diag = correction_raw;
+
+        /* correction输出slew: 每扫描最多变化±4mm/s */
+        {
+            float cdelta = correction_raw - oval_correction_cmd;
+            if (cdelta >  OVAL_CORRECTION_SLEW_STEP) cdelta =  OVAL_CORRECTION_SLEW_STEP;
+            if (cdelta < -OVAL_CORRECTION_SLEW_STEP) cdelta = -OVAL_CORRECTION_SLEW_STEP;
+            oval_correction_cmd += cdelta;
+        }
+        correction = oval_correction_cmd;
+        oval_correction_out_diag = correction;
     }
 
     /*--- 圈内统计 (仅有效样本) ---*/
@@ -2590,25 +2620,39 @@ void Gray8_OvalTrack_V2(void)
             int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float abs_err = (float)abs_x10 / 10.0f;
 
-            /* 四锚点线性插值: 0→225, 2→200, 4→168, ≥6→130 */
-            if (abs_err >= 6.0f) {
-                base_desired = 130.0f;
-            } else if (abs_err >= 4.0f) {
-                base_desired = 168.0f + (130.0f - 168.0f) * (abs_err - 4.0f) / 2.0f;
-            } else if (abs_err >= 2.0f) {
-                base_desired = 200.0f + (168.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
-            } else {
-                base_desired = 225.0f + (200.0f - 225.0f) * abs_err / 2.0f;
+            /* 速度误差低通滤波 */
+            {
+                float abs_err_now = (float)abs_x10 / 10.0f;
+                oval_speed_error_filtered +=
+                    OVAL_SPEED_ERROR_FILTER_ALPHA *
+                    (abs_err_now - oval_speed_error_filtered);
+                if (oval_speed_error_filtered < 0.0f) oval_speed_error_filtered = 0.0f;
+                if (oval_speed_error_filtered > 7.0f) oval_speed_error_filtered = 7.0f;
+            }
+            oval_speed_error_filtered_diag = oval_speed_error_filtered;
+
+            /* 四锚点线性插值: 0→225, 2→200, 4→168, ≥6→130 (使用滤波误差) */
+            {
+                float fe = oval_speed_error_filtered;
+                if (fe >= 6.0f) {
+                    base_desired = 130.0f;
+                } else if (fe >= 4.0f) {
+                    base_desired = 168.0f + (130.0f - 168.0f) * (fe - 4.0f) / 2.0f;
+                } else if (fe >= 2.0f) {
+                    base_desired = 200.0f + (168.0f - 200.0f) * (fe - 2.0f) / 2.0f;
+                } else {
+                    base_desired = 225.0f + (200.0f - 225.0f) * fe / 2.0f;
+                }
             }
 
-            /* 非对称slew: 降速≤15/样本, 升速≤5/样本 */
+            /* 非对称slew: 降速≤6/样本, 升速≤2/样本 */
             if (base_desired < base_cmd) {
                 float delta = base_cmd - base_desired;
-                if (delta > 15.0f) delta = 15.0f;
+                if (delta > OVAL_BASE_SLEW_DOWN) delta = OVAL_BASE_SLEW_DOWN;
                 base_cmd -= delta;
             } else {
                 float delta = base_desired - base_cmd;
-                if (delta > 5.0f) delta = 5.0f;
+                if (delta > OVAL_BASE_SLEW_UP) delta = OVAL_BASE_SLEW_UP;
                 base_cmd += delta;
             }
         }

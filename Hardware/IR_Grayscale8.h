@@ -184,6 +184,7 @@ extern volatile uint16_t oval_curve_bias_entry_count;
 extern volatile float    oval_straight_trim_diag;
 extern volatile uint8_t  oval_straight_trim_active_diag;
 extern volatile uint16_t oval_straight_trim_entry_count;
+extern volatile float    oval_speed_error_filtered_diag;
 void Gray8_EnterReacquire(void);
 void Gray8_CornerResetAfterTurn(void);
 uint8_t Gray8_PostTurnIsCentered(void);
