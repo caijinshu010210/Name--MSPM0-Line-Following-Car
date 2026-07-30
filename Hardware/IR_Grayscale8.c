@@ -1790,7 +1790,17 @@ volatile uint8_t  oval_q2_stop_stable_cnt    = 0U;    /* 停止稳定计数 */
 volatile uint8_t  oval_q2_stop_timeout       = 0U;    /* 超时兜底标志 */
 volatile uint32_t oval_q2_stop_enter_ms      = 0U;    /* 进入STOPPING时的run_ms快照 */
 volatile uint8_t  oval_q2_prev_flag_stop     = 1U;    /* Flag_Stop边沿检测 */
-static  uint32_t  q2_prev_sample_seq         = 0U;    /* Q2独立sample_seq门控 */
+static  uint32_t  q2_prev_sample_seq         = 0U;    /* Q2独立门控 */
+static  uint32_t  oval_v2_scan_seq           = 0U;    /* OVL逐扫描序号 */
+static  uint32_t  d_prev_sample_seq          = 0U;    /* D项独立门控 */
+
+/* Q2现场诊断量 */
+volatile uint32_t oval_v2_diag_scan_seq      = 0U;    /* 当前扫描序号 */
+volatile uint8_t  oval_q2_diag_current_mask  = 0U;    /* 当前8路bitmask */
+volatile uint8_t  oval_q2_diag_peak_active   = 0U;    /* 门槛后观察到的最大active */
+volatile uint8_t  oval_q2_diag_peak_span     = 0U;    /* 对应span */
+volatile uint8_t  oval_q2_diag_peak_mask     = 0U;    /* 对应mask */
+volatile uint16_t oval_q2_diag_pattern_hits  = 0U;    /* 终点图案成立累计 */
 
 #endif /* OVAL_Q2_AUTO_STOP_ENABLE */
 
@@ -2065,6 +2075,14 @@ void Gray8_OvalTrack_V2(void)
         oval_q2_stop_timeout       = 0U;
         oval_q2_stop_enter_ms      = 0U;
         q2_prev_sample_seq         = 0U;
+        oval_v2_scan_seq           = 0U;
+        d_prev_sample_seq          = 0U;
+        oval_v2_diag_scan_seq      = 0U;
+        oval_q2_diag_current_mask  = 0U;
+        oval_q2_diag_peak_active   = 0U;
+        oval_q2_diag_peak_span     = 0U;
+        oval_q2_diag_peak_mask     = 0U;
+        oval_q2_diag_pattern_hits  = 0U;
 #endif
     }
 
@@ -2097,6 +2115,14 @@ void Gray8_OvalTrack_V2(void)
             oval_q2_irq_stop_command   = 0U;
             oval_q2_irq_stop_actual    = 0U;
             q2_prev_sample_seq         = 0U;
+            oval_v2_scan_seq           = 0U;
+            d_prev_sample_seq          = 0U;
+            oval_v2_diag_scan_seq      = 0U;
+            oval_q2_diag_current_mask  = 0U;
+            oval_q2_diag_peak_active   = 0U;
+            oval_q2_diag_peak_span     = 0U;
+            oval_q2_diag_peak_mask     = 0U;
+            oval_q2_diag_pattern_hits  = 0U;
         }
         oval_q2_prev_flag_stop = Flag_Stop;
     }
@@ -2131,10 +2157,14 @@ void Gray8_OvalTrack_V2(void)
     }
     gray_active_count = active_count;
 
+    /* OVL逐扫描序号递增 (Gray8_ReadAll完成后) */
+    oval_v2_scan_seq++;
+    oval_v2_diag_scan_seq = oval_v2_scan_seq;
+
 #if OVAL_Q2_AUTO_STOP_ENABLE
-    /* Q2 终点图案检测 (在传感器读取完成后, 使用独立sample_seq门控) */
-    if (sensor_frame.sample_seq != q2_prev_sample_seq) {
-        q2_prev_sample_seq = sensor_frame.sample_seq;
+    /* Q2 终点图案检测 (使用独立scan_seq门控) */
+    if (oval_v2_scan_seq != q2_prev_sample_seq) {
+        q2_prev_sample_seq = oval_v2_scan_seq;
 
         /* 更新终点图案: 需要足够有效传感器 + 左右各至少1个 */
         if (active_count >= (int32_t)OVAL_Q2_FINISH_MIN_ACTIVE) {
@@ -2143,6 +2173,33 @@ void Gray8_OvalTrack_V2(void)
             oval_q2_finish_pattern = (left_ok && right_ok) ? 1U : 0U;
         } else {
             oval_q2_finish_pattern = 0U;
+        }
+
+        /* 诊断: 当前mask和peak锁存 */
+        {
+            uint8_t mask = 0U;
+            uint8_t span = 0U;
+            uint8_t first = 0xFF, last = 0;
+            for (i = 0; i < 8; i++) {
+                if (gray_line[i] != 0U) {
+                    mask |= (uint8_t)(1U << i);
+                    if (first == 0xFF) first = i;
+                    last = i;
+                }
+            }
+            oval_q2_diag_current_mask = mask;
+            if (first != 0xFF) span = (uint8_t)(last - first + 1U);
+            /* 门槛后peak锁存 */
+            if (oval_v2_run_ms >= OVAL_Q2_FINISH_ARM_MIN_MS &&
+                oval_q2_distance_mm >= OVAL_Q2_FINISH_ARM_MIN_MM) {
+                if ((uint8_t)active_count > oval_q2_diag_peak_active ||
+                    ((uint8_t)active_count == oval_q2_diag_peak_active && span > oval_q2_diag_peak_span)) {
+                    oval_q2_diag_peak_active = (uint8_t)active_count;
+                    oval_q2_diag_peak_mask   = mask;
+                    oval_q2_diag_peak_span   = span;
+                }
+                if (oval_q2_finish_pattern) oval_q2_diag_pattern_hits++;
+            }
         }
 
         switch (oval_q2_state) {
@@ -2239,8 +2296,8 @@ void Gray8_OvalTrack_V2(void)
         error_x10 = (int16_t)(weighted_sum * 10 / active_count);
     }
 
-    /* 仅在新样本到达时计算D项(一阶低通滤波) */
-    if (sensor_frame.sample_seq != prev_sample_seq && active_count > 0U) {
+    /* 仅在新扫描到达时计算D项(一阶低通滤波, 使用OVL独立scan_seq) */
+    if (oval_v2_scan_seq != d_prev_sample_seq && active_count > 0U) {
         float line_error_now = (float)error_x10 / 10.0f;
         if (d_state_valid == 0U) {
             /* 首个有效样本: 建立基准, 不产生D突跳 */
@@ -2266,7 +2323,7 @@ void Gray8_OvalTrack_V2(void)
             d_filtered += 0.25f * (d_raw - d_filtered);
         }
         prev_error = (float)error_x10;
-        prev_sample_seq = sensor_frame.sample_seq;
+        d_prev_sample_seq = oval_v2_scan_seq;
     }
 
     /* 连续分区P: 近中心降低, 大误差保持6.0 */

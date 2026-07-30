@@ -39,19 +39,21 @@ void oled_show(void) {
     OLED_ShowString(72, 20, "SP");
     OLED_ShowNumber(92, 20, (int)gray_dynamic_base_speed, 3, 12);
 
-    /* 第4行: OVL遥测 或 左电机 */
+    /* 第4行: OVL Q2诊断 或 左电机 */
     if (Run_Mode == 2) {
-        uint32_t sec = oval_v2_run_ms / 1000U;
-        uint8_t  min = (uint8_t)(sec / 60U);
-        uint8_t  s   = (uint8_t)(sec % 60U);
-        uint8_t  cs  = (uint8_t)((oval_v2_run_ms % 1000U) / 10U);
-        OLED_ShowString(0, 30, oval_v2_running ? "RUN" : "STP");
-        OLED_ShowString(30, 30, (const uint8_t *)"T");
-        OLED_ShowNumber(42, 30, min, 2, 12);
-        OLED_ShowString(54, 30, (const uint8_t *)":");
-        OLED_ShowNumber(60, 30, s, 2, 12);
-        OLED_ShowString(72, 30, (const uint8_t *)".");
-        OLED_ShowNumber(78, 30, cs, 2, 12);
+        /* 行4: S<state> A<active> K<start_clear> */
+        uint32_t t_ms = oval_q2_completed ? oval_q2_finish_time_ms : oval_v2_run_ms;
+        OLED_ShowString(0, 30, (const uint8_t *)"S");
+        OLED_ShowNumber(8, 30, oval_q2_state, 1, 12);
+        OLED_ShowString(20, 30, (const uint8_t *)"A");
+        OLED_ShowNumber(28, 30, (uint16_t)gray_active_count, 1, 12);
+        OLED_ShowString(40, 30, (const uint8_t *)"K");
+        OLED_ShowNumber(48, 30, oval_q2_start_clear_cnt, 2, 12);
+        /* 时间 */
+        OLED_ShowString(64, 30, (const uint8_t *)"T");
+        OLED_ShowNumber(72, 30, t_ms / 1000U, 2, 12);
+        OLED_ShowString(86, 30, (const uint8_t *)".");
+        OLED_ShowNumber(92, 30, (t_ms % 1000U) / 100U, 1, 12);
     } else {
         OLED_ShowString(0, 30, "L");
         if ((MotorA.Target_Encoder * 1000) < 0)
@@ -67,22 +69,21 @@ void oled_show(void) {
         OLED_ShowString(96, 30, "mm/s");
     }
 
-    /* 第5行: OVL统计 或 右电机 */
+    /* 第5行: OVL Q2距离/图案 或 右电机 */
     if (Run_Mode == 2) {
-        uint16_t ra = (uint16_t)(oval_v2_disp_rms >= 0 ? oval_v2_disp_rms : -oval_v2_disp_rms);
-        uint16_t ma = (uint16_t)(oval_v2_disp_max >= 0 ? oval_v2_disp_max : -oval_v2_disp_max);
-        OLED_ShowString(0, 40, (const uint8_t *)"R");
-        OLED_ShowNumber(6, 40, ra / 10U, 2, 12);
-        OLED_ShowString(18, 40, (const uint8_t *)".");
-        OLED_ShowNumber(24, 40, ra % 10U, 1, 12);
-        OLED_ShowString(36, 40, (const uint8_t *)"M");
-        OLED_ShowNumber(42, 40, ma / 10U, 2, 12);
-        OLED_ShowString(54, 40, (const uint8_t *)".");
-        OLED_ShowNumber(60, 40, ma % 10U, 1, 12);
+        /* 行5: D<distance> P<pattern> C<confirm> F<completed> H<hits> */
+        int16_t dist_i = (int16_t)(oval_q2_distance_mm > 9999.0f ? 9999 :
+                          (oval_q2_distance_mm < -999.0f ? -999 : oval_q2_distance_mm));
+        OLED_ShowString(0, 40, (const uint8_t *)"D");
+        OLED_ShowNumber(8, 40, (uint16_t)(dist_i >= 0 ? dist_i : -dist_i), 4, 12);
+        OLED_ShowString(40, 40, (const uint8_t *)"P");
+        OLED_ShowNumber(48, 40, oval_q2_finish_pattern, 1, 12);
+        OLED_ShowString(56, 40, (const uint8_t *)"C");
+        OLED_ShowNumber(64, 40, oval_q2_finish_confirm_cnt, 1, 12);
         OLED_ShowString(72, 40, (const uint8_t *)"F");
-        OLED_ShowNumber(78, 40, oval_v2_disp_flips, 2, 12);
-        OLED_ShowString(94, 40, (const uint8_t *)"X");
-        OLED_ShowNumber(100, 40, oval_v2_disp_x1x8, 2, 12);
+        OLED_ShowNumber(80, 40, oval_q2_completed, 1, 12);
+        OLED_ShowString(88, 40, (const uint8_t *)"H");
+        OLED_ShowNumber(96, 40, oval_q2_diag_pattern_hits, 3, 12);
     } else {
         OLED_ShowString(0, 40, "R");
         if ((MotorB.Target_Encoder * 1000) < 0)
@@ -105,10 +106,13 @@ void oled_show(void) {
     OLED_ShowNumber(19, 50, (int)Voltage, 2, 12);
     OLED_ShowNumber(39, 50, (u16)(Voltage * 10) % 10, 2, 12);
     if (Run_Mode == 2) {
-        OLED_ShowString(72, 50, (const uint8_t *)"L");
-        OLED_ShowNumber(78, 50, oval_v2_disp_lost, 2, 12);
-        OLED_ShowString(94, 50, (const uint8_t *)"C");
-        OLED_ShowNumber(100, 50, oval_v2_disp_clip, 2, 12);
+        /* 行6: PK<peak> S<span> M<mask> L<lost> C<clip> */
+        OLED_ShowString(72, 50, (const uint8_t *)"P");
+        OLED_ShowNumber(78, 50, oval_q2_diag_peak_active, 1, 12);
+        OLED_ShowString(86, 50, (const uint8_t *)"S");
+        OLED_ShowNumber(92, 50, oval_q2_diag_peak_span, 1, 12);
+        OLED_ShowString(100, 50, (const uint8_t *)"M");
+        OLED_ShowNumber(108, 50, oval_q2_diag_peak_mask, 3, 12);
     } else {
         if (Flag_Stop)   OLED_ShowString(95, 50, "OFF");
         if (!Flag_Stop)  OLED_ShowString(95, 50, "ON ");

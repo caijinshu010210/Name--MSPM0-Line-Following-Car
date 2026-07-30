@@ -157,6 +157,21 @@ extern volatile uint16_t oval_v2_disp_flips;
 extern volatile uint16_t oval_v2_disp_x1x8;
 extern volatile uint16_t oval_v2_disp_lost;
 extern volatile uint16_t oval_v2_disp_clip;
+
+/* Q2自动停车诊断 */
+extern volatile uint32_t oval_v2_diag_scan_seq;
+extern volatile uint8_t  oval_q2_diag_current_mask;
+extern volatile uint8_t  oval_q2_diag_peak_active;
+extern volatile uint8_t  oval_q2_diag_peak_span;
+extern volatile uint8_t  oval_q2_diag_peak_mask;
+extern volatile uint16_t oval_q2_diag_pattern_hits;
+extern volatile uint8_t  oval_q2_state;
+extern volatile uint8_t  oval_q2_finish_pattern;
+extern volatile uint8_t  oval_q2_start_clear_cnt;
+extern volatile uint8_t  oval_q2_finish_confirm_cnt;
+extern volatile float    oval_q2_distance_mm;
+extern volatile uint32_t oval_q2_finish_time_ms;
+extern volatile uint8_t  oval_q2_completed;
 void Gray8_EnterReacquire(void);
 void Gray8_CornerResetAfterTurn(void);
 uint8_t Gray8_PostTurnIsCentered(void);
