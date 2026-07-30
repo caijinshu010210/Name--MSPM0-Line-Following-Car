@@ -1744,6 +1744,17 @@ skip_center_catchup: ;
 #define OVAL_CURVE_BIAS_RAMP_UP          2.0f  /* 每扫描增加 mm/s */
 #define OVAL_CURVE_BIAS_RAMP_DOWN        4.0f  /* 每扫描减少 mm/s */
 
+/*==========================================================================
+ * Straight Trim: 直线段微小右转前馈, 抵消实车持续左偏
+ *==========================================================================*/
+#define OVAL_STRAIGHT_TRIM_ENABLE            1U
+#define OVAL_STRAIGHT_TRIM_ENTER_X10         10    /* 进入门槛 |error_x10| */
+#define OVAL_STRAIGHT_TRIM_EXIT_X10          18    /* 退出门槛 |error_x10| */
+#define OVAL_STRAIGHT_TRIM_CONFIRM_SAMPLES   10U   /* 连续同向扫描确认数 */
+#define OVAL_STRAIGHT_TRIM_CORRECTION         3.0f  /* 最大前馈 mm/s */
+#define OVAL_STRAIGHT_TRIM_RAMP_UP            0.5f  /* 每扫描增加 mm/s */
+#define OVAL_STRAIGHT_TRIM_RAMP_DOWN          1.0f  /* 每扫描减少 mm/s */
+
 /* OVL逐扫描序号 (始终可用, 不受Q2宏控制) */
 static uint32_t oval_v2_scan_seq   = 0U;    /* 每次完整Gray8_ReadAll递增 */
 static uint32_t d_prev_sample_seq  = 0U;    /* D项独立门控 */
@@ -1760,6 +1771,16 @@ volatile float    oval_curve_bias              = 0.0f;  /* 当前偏置值(带�
 volatile uint8_t  oval_curve_bias_active       = 0U;
 volatile uint8_t  oval_curve_bias_confirm_cnt  = 0U;
 volatile uint16_t oval_curve_bias_entry_count  = 0U;
+
+/* Straight Trim 状态变量 */
+static uint8_t  oval_st_confirm_cnt  = 0U;
+static uint8_t  oval_st_active       = 0U;
+static float    oval_st_value        = 0.0f;
+
+/* Straight Trim 诊断变量 */
+volatile float    oval_straight_trim_diag          = 0.0f;
+volatile uint8_t  oval_straight_trim_active_diag   = 0U;
+volatile uint16_t oval_straight_trim_entry_count   = 0U;
 
 /* 编码器累计IRQ计数 (定义在encoder.c, 用于距离计算) */
 extern volatile uint32_t encoder_diag_irq_left;
@@ -2100,6 +2121,12 @@ void Gray8_OvalTrack_V2(void)
         oval_curve_bias_active = 0U;
         oval_curve_bias_confirm_cnt = 0U;
         oval_curve_bias_entry_count = 0U;
+        oval_st_confirm_cnt         = 0U;
+        oval_st_active              = 0U;
+        oval_st_value               = 0.0f;
+        oval_straight_trim_diag     = 0.0f;
+        oval_straight_trim_active_diag = 0U;
+        oval_straight_trim_entry_count = 0U;
 #if OVAL_Q2_AUTO_STOP_ENABLE
         oval_q2_state              = Q2_STATE_WAIT_START_CLEAR;
         oval_q2_finish_pattern     = 0U;
@@ -2365,6 +2392,50 @@ void Gray8_OvalTrack_V2(void)
     }
 #endif /* OVAL_CURVE_BIAS_ENABLE */
 
+#if OVAL_STRAIGHT_TRIM_ENABLE
+    /* Straight Trim: 直线段微小正向前馈 (+3mm/s → 右转补偿左偏) */
+    if (oval_v2_scan_seq != d_prev_sample_seq) {
+        /* 与D项同一扫描门控, 每扫描只处理一次 */
+        if (active_count == 0U || oval_curve_bias_active != 0U) {
+            /* 丢线或弯道偏置激活: 立即清零 */
+            oval_st_confirm_cnt = 0U;
+            oval_st_active = 0U;
+            oval_st_value = 0.0f;
+        } else {
+            int16_t abs_e = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            if (!oval_st_active) {
+                if (abs_e <= OVAL_STRAIGHT_TRIM_ENTER_X10) {
+                    oval_st_confirm_cnt++;
+                    if (oval_st_confirm_cnt >= OVAL_STRAIGHT_TRIM_CONFIRM_SAMPLES) {
+                        oval_st_active = 1U;
+                        oval_st_value = 0.0f;
+                        oval_straight_trim_entry_count++;
+                    }
+                } else {
+                    oval_st_confirm_cnt = 0U;
+                }
+            } else {
+                if (abs_e >= OVAL_STRAIGHT_TRIM_EXIT_X10 || oval_curve_bias_active != 0U) {
+                    /* 退出: 快速衰减 */
+                    oval_st_value -= OVAL_STRAIGHT_TRIM_RAMP_DOWN;
+                    if (oval_st_value <= 0.0f) {
+                        oval_st_value = 0.0f;
+                        oval_st_active = 0U;
+                        oval_st_confirm_cnt = 0U;
+                    }
+                } else {
+                    /* 持续直线: 缓慢增加 */
+                    oval_st_value += OVAL_STRAIGHT_TRIM_RAMP_UP;
+                    if (oval_st_value > OVAL_STRAIGHT_TRIM_CORRECTION)
+                        oval_st_value = OVAL_STRAIGHT_TRIM_CORRECTION;
+                }
+            }
+        }
+        oval_straight_trim_diag = oval_st_value;
+        oval_straight_trim_active_diag = oval_st_active;
+    }
+#endif /* OVAL_STRAIGHT_TRIM_ENABLE */
+
     /* 丢线处理 */
     if (active_count == 0U) {
         lost_cycles++;
@@ -2460,7 +2531,8 @@ void Gray8_OvalTrack_V2(void)
             kp_eff = 6.0f;
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered
-                   + oval_curve_bias;  /* 持续弯道偏置 */
+                   + oval_curve_bias    /* 持续弯道偏置 */
+                   + oval_st_value;     /* 直线右转前馈 */
     }
     if (correction >  OVAL_MAX_CORRECTION) {
         stat_clip++;
