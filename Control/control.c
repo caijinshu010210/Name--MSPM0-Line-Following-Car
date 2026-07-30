@@ -174,6 +174,8 @@ volatile int32_t  vs_cal_left_cnt   = 0;
 volatile int32_t  vs_cal_right_cnt  = 0;
 volatile int16_t  vs_cal_diff       = 0;
 volatile uint16_t vs_cal_completed  = 0U;
+volatile int32_t  cal_left_delta_r[4]  = {0, 0, 0, 0};
+volatile int32_t  cal_right_delta_r[4] = {0, 0, 0, 0};
 #endif
 
 Encoder OriginalEncoder;                // 编码器原始数据
@@ -344,6 +346,7 @@ static void Right_Angle_Lock_Stop(uint8_t exit_reason)
  * 功能: 按键扫描、LED闪烁、编码器读取、运动控制、PI计算、PWM输出
  */
 void TIMER_0_INST_IRQHandler(void) {
+    UserKeyState_t ks = USEKEY_stateless;
     uint8_t hard_stop = 0U;
     uint8_t corner_drive_active = 0U;
     uint8_t corner_stop_this_cycle = 0U;
@@ -358,7 +361,7 @@ void TIMER_0_INST_IRQHandler(void) {
 
             /* 按键扫描: key_scan(200Hz)非阻塞状态机统一处理单击/双击 */
             {
-                UserKeyState_t ks = key_scan(200);
+                ks = key_scan(200);
                 key_pa25_raw = (DL_GPIO_readPins(KEY_PORT, KEY_key_PIN) & KEY_key_PIN) ? 1 : 0;
                 if (ks == USEKEY_single_click) {
                     Flag_Stop = !Flag_Stop;

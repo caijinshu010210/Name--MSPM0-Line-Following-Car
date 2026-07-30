@@ -97,7 +97,7 @@ extern volatile int Run_Mode;
 #define SUB20_PROFILE 0
 
 /* 左右轮等PWM机械校准模式: 1=启用校准, 0=正式循迹 */
-#define MOTOR_EQUAL_PWM_CAL_ENABLE 0
+#define MOTOR_EQUAL_PWM_CAL_ENABLE 1
 
 /* 角点确认后的直行前移参数；距离按5 mm步进调整。 */
 #define CORNER_ADVANCE_DISTANCE_MM 256.0f  /* 大底盘+100mm */
