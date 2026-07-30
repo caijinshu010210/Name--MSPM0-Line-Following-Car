@@ -1730,7 +1730,12 @@ skip_center_catchup: ;
 /*==========================================================================
  * Q2 自动停车: 第二问单圈计时自动完成
  *==========================================================================*/
-#define OVAL_Q2_AUTO_STOP_ENABLE  1U   /* 1=启用, 0=关闭(与0533a28e等价) */
+#define OVAL_Q2_AUTO_STOP_ENABLE  0U   /* 0=关闭, 用于OVL调参 */
+
+/* OVL逐扫描序号 (始终可用, 不受Q2宏控制) */
+static uint32_t oval_v2_scan_seq   = 0U;    /* 每次完整Gray8_ReadAll递增 */
+static uint32_t d_prev_sample_seq  = 0U;    /* D项独立门控 */
+volatile uint32_t oval_v2_diag_scan_seq = 0U; /* OLED/Watch诊断 */
 
 /* 编码器累计IRQ计数 (定义在encoder.c, 用于距离计算) */
 extern volatile uint32_t encoder_diag_irq_left;
@@ -1791,11 +1796,8 @@ volatile uint8_t  oval_q2_stop_timeout       = 0U;    /* 超时兜底标志 */
 volatile uint32_t oval_q2_stop_enter_ms      = 0U;    /* 进入STOPPING时的run_ms快照 */
 volatile uint8_t  oval_q2_prev_flag_stop     = 1U;    /* Flag_Stop边沿检测 */
 static  uint32_t  q2_prev_sample_seq         = 0U;    /* Q2独立门控 */
-static  uint32_t  oval_v2_scan_seq           = 0U;    /* OVL逐扫描序号 */
-static  uint32_t  d_prev_sample_seq          = 0U;    /* D项独立门控 */
 
 /* Q2现场诊断量 */
-volatile uint32_t oval_v2_diag_scan_seq      = 0U;    /* 当前扫描序号 */
 volatile uint8_t  oval_q2_diag_current_mask  = 0U;    /* 当前8路bitmask */
 volatile uint8_t  oval_q2_diag_peak_active   = 0U;    /* 门槛后观察到的最大active */
 volatile uint8_t  oval_q2_diag_peak_span     = 0U;    /* 对应span */
@@ -2064,6 +2066,8 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_x1x8  = 0U;
         oval_v2_disp_lost  = 0U;
         oval_v2_disp_clip  = 0U;
+        oval_v2_scan_seq   = 0U;
+        d_prev_sample_seq  = 0U;
 #if OVAL_Q2_AUTO_STOP_ENABLE
         oval_q2_state              = Q2_STATE_WAIT_START_CLEAR;
         oval_q2_finish_pattern     = 0U;
@@ -2080,8 +2084,6 @@ void Gray8_OvalTrack_V2(void)
         oval_q2_stop_timeout       = 0U;
         oval_q2_stop_enter_ms      = 0U;
         q2_prev_sample_seq         = 0U;
-        oval_v2_scan_seq           = 0U;
-        d_prev_sample_seq          = 0U;
         oval_v2_diag_scan_seq      = 0U;
         oval_q2_diag_current_mask  = 0U;
         oval_q2_diag_peak_active   = 0U;
@@ -2125,8 +2127,6 @@ void Gray8_OvalTrack_V2(void)
             oval_q2_irq_stop_command   = 0U;
             oval_q2_irq_stop_actual    = 0U;
             q2_prev_sample_seq         = 0U;
-            oval_v2_scan_seq           = 0U;
-            d_prev_sample_seq          = 0U;
             oval_v2_diag_scan_seq      = 0U;
             oval_q2_diag_current_mask  = 0U;
             oval_q2_diag_peak_active   = 0U;
