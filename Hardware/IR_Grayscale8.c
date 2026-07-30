@@ -1801,6 +1801,11 @@ volatile uint8_t  oval_q2_diag_peak_active   = 0U;    /* 门槛后观察到的�
 volatile uint8_t  oval_q2_diag_peak_span     = 0U;    /* 对应span */
 volatile uint8_t  oval_q2_diag_peak_mask     = 0U;    /* 对应mask */
 volatile uint16_t oval_q2_diag_pattern_hits  = 0U;    /* 终点图案成立累计 */
+volatile uint8_t  oval_q2_latched_active     = 0U;    /* 终点触发时active */
+volatile uint8_t  oval_q2_latched_span       = 0U;    /* 终点触发时span */
+volatile uint8_t  oval_q2_latched_mask       = 0U;    /* 终点触发时mask */
+volatile uint32_t oval_q2_latched_time_ms    = 0U;    /* 终点触发时run_ms */
+volatile uint16_t oval_q2_latched_distance   = 0U;    /* 终点触发时distance */
 
 #endif /* OVAL_Q2_AUTO_STOP_ENABLE */
 
@@ -2083,6 +2088,11 @@ void Gray8_OvalTrack_V2(void)
         oval_q2_diag_peak_span     = 0U;
         oval_q2_diag_peak_mask     = 0U;
         oval_q2_diag_pattern_hits  = 0U;
+        oval_q2_latched_active     = 0U;
+        oval_q2_latched_span       = 0U;
+        oval_q2_latched_mask       = 0U;
+        oval_q2_latched_time_ms    = 0U;
+        oval_q2_latched_distance   = 0U;
 #endif
     }
 
@@ -2123,6 +2133,11 @@ void Gray8_OvalTrack_V2(void)
             oval_q2_diag_peak_span     = 0U;
             oval_q2_diag_peak_mask     = 0U;
             oval_q2_diag_pattern_hits  = 0U;
+            oval_q2_latched_active     = 0U;
+            oval_q2_latched_span       = 0U;
+            oval_q2_latched_mask       = 0U;
+            oval_q2_latched_time_ms    = 0U;
+            oval_q2_latched_distance   = 0U;
         }
         oval_q2_prev_flag_stop = Flag_Stop;
     }
@@ -2216,24 +2231,35 @@ void Gray8_OvalTrack_V2(void)
             break;
 
         case Q2_STATE_RUNNING:
-            if (oval_q2_finish_pattern &&
-                oval_v2_run_ms >= OVAL_Q2_FINISH_ARM_MIN_MS &&
+            if (oval_v2_run_ms >= OVAL_Q2_FINISH_ARM_MIN_MS &&
                 oval_q2_distance_mm >= OVAL_Q2_FINISH_ARM_MIN_MM) {
                 oval_q2_state = Q2_STATE_FINISH_ARMED;
-                oval_q2_finish_confirm_cnt = 1U;
+                oval_q2_finish_confirm_cnt = 0U;
             }
             break;
 
         case Q2_STATE_FINISH_ARMED:
-            if (oval_q2_finish_pattern) {
-                oval_q2_finish_confirm_cnt++;
-                if (oval_q2_finish_confirm_cnt >= OVAL_Q2_FINISH_CONFIRM_SAMPLES) {
-                    oval_q2_state = Q2_STATE_APPROACH_STOP;
-                    oval_q2_irq_finish_detect = encoder_diag_irq_left + encoder_diag_irq_right;
+            if (oval_q2_finish_pattern != 0U) {
+                /* 单次命中即锁存终点事件 */
+                oval_q2_finish_confirm_cnt = 1U;
+                oval_q2_state = Q2_STATE_APPROACH_STOP;
+                oval_q2_irq_finish_detect = encoder_diag_irq_left + encoder_diag_irq_right;
+                /* 锁存诊断 */
+                oval_q2_latched_active   = (uint8_t)active_count;
+                oval_q2_latched_mask     = oval_q2_diag_current_mask;
+                oval_q2_latched_time_ms  = oval_v2_run_ms;
+                oval_q2_latched_distance = (uint16_t)(oval_q2_distance_mm > 65535.0f ? 65535 : oval_q2_distance_mm);
+                /* 计算span: 第一个到最后一个有效探头的距离 */
+                {
+                    uint8_t first_idx = 0xFF, last_idx = 0, m;
+                    for (m = 0; m < 8; m++) {
+                        if (gray_line[m] != 0U) {
+                            if (first_idx == 0xFF) first_idx = m;
+                            last_idx = m;
+                        }
+                    }
+                    oval_q2_latched_span = (first_idx != 0xFF) ? (uint8_t)(last_idx - first_idx + 1U) : 0U;
                 }
-            } else {
-                oval_q2_state = Q2_STATE_RUNNING;
-                oval_q2_finish_confirm_cnt = 0U;
             }
             break;
 

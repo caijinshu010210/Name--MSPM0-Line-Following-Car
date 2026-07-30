@@ -106,13 +106,22 @@ void oled_show(void) {
     OLED_ShowNumber(19, 50, (int)Voltage, 2, 12);
     OLED_ShowNumber(39, 50, (u16)(Voltage * 10) % 10, 2, 12);
     if (Run_Mode == 2) {
-        /* 行6: PK<peak> S<span> M<mask> L<lost> C<clip> */
-        OLED_ShowString(72, 50, (const uint8_t *)"P");
-        OLED_ShowNumber(78, 50, oval_q2_diag_peak_active, 1, 12);
-        OLED_ShowString(86, 50, (const uint8_t *)"S");
-        OLED_ShowNumber(92, 50, oval_q2_diag_peak_span, 1, 12);
-        OLED_ShowString(100, 50, (const uint8_t *)"M");
-        OLED_ShowNumber(108, 50, oval_q2_diag_peak_mask, 3, 12);
+        /* 行6: 已锁存时显示latch, 否则显示peak */
+        if (oval_q2_state >= 3U) {
+            OLED_ShowString(72, 50, (const uint8_t *)"L");
+            OLED_ShowNumber(78, 50, oval_q2_latched_active, 1, 12);
+            OLED_ShowString(86, 50, (const uint8_t *)"S");
+            OLED_ShowNumber(92, 50, oval_q2_latched_span, 1, 12);
+            OLED_ShowString(100, 50, (const uint8_t *)"M");
+            OLED_ShowNumber(108, 50, oval_q2_latched_mask, 3, 12);
+        } else {
+            OLED_ShowString(72, 50, (const uint8_t *)"P");
+            OLED_ShowNumber(78, 50, oval_q2_diag_peak_active, 1, 12);
+            OLED_ShowString(86, 50, (const uint8_t *)"S");
+            OLED_ShowNumber(92, 50, oval_q2_diag_peak_span, 1, 12);
+            OLED_ShowString(100, 50, (const uint8_t *)"M");
+            OLED_ShowNumber(108, 50, oval_q2_diag_peak_mask, 3, 12);
+        }
     } else {
         if (Flag_Stop)   OLED_ShowString(95, 50, "OFF");
         if (!Flag_Stop)  OLED_ShowString(95, 50, "ON ");
