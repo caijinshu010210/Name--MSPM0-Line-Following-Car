@@ -1892,7 +1892,7 @@ volatile uint16_t oval_v2_disp_clip  = 0U;
 
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
- * 锚点: |error|=0→220, 20→200, 40→165, ≥60→130
+ * 锚点: |error|=0→220, 20→200, 40→168, ≥60→130
  * slew: 降速≤15/样本, 升速≤5/样本
  *==========================================================================*/
 static float oval_v2_sqrtf(float x)
@@ -2174,9 +2174,9 @@ void Gray8_OvalTrack_V2(void)
             if (abs_err >= 6.0f) {
                 base_desired = 130.0f;
             } else if (abs_err >= 4.0f) {
-                base_desired = 165.0f + (130.0f - 165.0f) * (abs_err - 4.0f) / 2.0f;
+                base_desired = 168.0f + (130.0f - 168.0f) * (abs_err - 4.0f) / 2.0f;
             } else if (abs_err >= 2.0f) {
-                base_desired = 200.0f + (165.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
+                base_desired = 200.0f + (168.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
             } else {
                 base_desired = 220.0f + (200.0f - 220.0f) * abs_err / 2.0f;
             }
