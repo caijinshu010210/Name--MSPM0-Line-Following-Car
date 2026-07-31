@@ -2115,10 +2115,21 @@ void Gray8_OvalTrack_V2(void)
             float d_raw;
             int16_t abs_x10_d = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float kd_eff;
-            if (abs_x10_d <= 20) {
-                kd_eff = 0.65f;
+            // if (abs_x10_d <= 20) {
+            //     kd_eff = 0.65f;
+            // } else if (abs_x10_d < 50) {
+            //     kd_eff = 0.65f - ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
+            // } else {
+            //     kd_eff = 0.30f;
+            // }
+            if (abs_x10_d <= 10) {
+                kd_eff = 0.80f;
+            } else if (abs_x10_d < 20) {
+                kd_eff = 0.80f -
+                        ((float)abs_x10_d - 10.0f) * (0.15f / 10.0f);
             } else if (abs_x10_d < 50) {
-                kd_eff = 0.65f - ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
+                kd_eff = 0.65f -
+                        ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
             } else {
                 kd_eff = 0.30f;
             }
@@ -2138,13 +2149,11 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
     if (abs_x10_f <= 10.0f) {
-        kp_eff = 3.50f;
+        kp_eff = 3.20f;
     } else if (abs_x10_f < 20.0f) {
-        kp_eff = 3.50f +
-                (abs_x10_f - 10.0f) * (0.40f / 10.0f);
+        kp_eff = 3.20f + (abs_x10_f - 10.0f) * (0.70f / 10.0f);
     } else if (abs_x10_f < 50.0f) {
-        kp_eff = 3.90f +
-                (abs_x10_f - 20.0f) * (2.10f / 30.0f);
+        kp_eff = 3.90f + (abs_x10_f - 20.0f) * (2.10f / 30.0f);
     } else {
         kp_eff = 6.0f;
     }
@@ -2278,21 +2287,36 @@ void Gray8_OvalTrack_V2(void)
     if (left_target  < 0.0f) left_target  = 0.0f;
     if (right_target < 0.0f) right_target = 0.0f;
 
-    /* 极限单边外轮增强 */
+    #define OVAL_EXTREME_OUTER_BOOST   12.0f
+    #define OVAL_DUAL_EDGE_OUTER_BOOST  6.0f
+
+    /* 边缘弯道外轮增强 */
     if (active_count == 1U) {
         if (gray_line[7] != 0U) {
+            /* 单X8：右弯，左轮为外轮 */
             left_target += OVAL_EXTREME_OUTER_BOOST;
         } else if (gray_line[0] != 0U) {
+            /* 单X1：左弯，右轮为外轮 */
             right_target += OVAL_EXTREME_OUTER_BOOST;
         }
+    } else if (active_count == 2U) {
+        if ((gray_line[6] != 0U) && (gray_line[7] != 0U)) {
+            /* X7+X8：提前收紧右弯半径 */
+            left_target += OVAL_DUAL_EDGE_OUTER_BOOST;
+        } else if ((gray_line[0] != 0U) && (gray_line[1] != 0U)) {
+            /* X1+X2：对称处理 */
+            right_target += OVAL_DUAL_EDGE_OUTER_BOOST;
+        }
     }
-#define OVAL_V2_EDGE_SPEED_SCALE  1.05f
-/* 边缘弯道整体提速：不影响普通近中心纠偏 */
-if ((active_count <= 2U) &&
-    ((gray_line[0] != 0U) || (gray_line[7] != 0U))) {
-    left_target  *= OVAL_V2_EDGE_SPEED_SCALE;
-    right_target *= OVAL_V2_EDGE_SPEED_SCALE;
-}
+
+    #define OVAL_V2_EDGE_SPEED_SCALE  1.05f
+    /* 边缘弯道整体提速：不影响普通近中心纠偏 */
+    if ((active_count <= 2U) &&
+        ((gray_line[0] != 0U) || (gray_line[7] != 0U))) {
+        left_target  *= OVAL_V2_EDGE_SPEED_SCALE;
+        right_target *= OVAL_V2_EDGE_SPEED_SCALE;
+    }
+
     /* 电机赋值 */
     MotorA.Target_Encoder = left_target  * 0.001f;
     MotorB.Target_Encoder = right_target * 0.001f;
