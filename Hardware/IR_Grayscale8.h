@@ -146,7 +146,11 @@ void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
 void Gray8_OvalTrack(void);   /* H题椭圆连续PD循迹 (V1四档状态机) */
-void Gray8_OvalTrack_V2(void); /* H题椭圆连续PD循迹 (V2连续插值) */
+void Gray8_OvalTrack_V2(void);
+extern volatile uint8_t  oval_v2_straight_trim_active;
+extern volatile float    oval_v2_straight_trim_cmd;
+extern volatile uint16_t oval_v2_straight_trim_stable_samples;
+extern volatile uint32_t oval_v2_straight_trim_entry_count; /* H题椭圆连续PD循迹 (V2连续插值) */
 
 /* V2 OLED遥测 */
 extern volatile uint32_t oval_v2_run_ms;

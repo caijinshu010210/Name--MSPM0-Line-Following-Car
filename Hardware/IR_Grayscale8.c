@@ -62,6 +62,12 @@ volatile float   gray_dynamic_base_speed  = 0.0f;
 volatile float   gray_correction_gain_scale = 1.0f;
 volatile uint8_t gray_edge_sensor_active  = 0;
 
+/* V2近中心右转前馈诊断 */
+volatile uint8_t  oval_v2_straight_trim_active       = 0U;
+volatile float    oval_v2_straight_trim_cmd           = 0.0f;
+volatile uint16_t oval_v2_straight_trim_stable_samples = 0U;
+volatile uint32_t oval_v2_straight_trim_entry_count   = 0U;
+
 volatile uint8_t gray_reacquire_cycles    = 0;
 volatile uint8_t gray_target_curve_state  = 0;
 
@@ -250,7 +256,7 @@ static float    prev_right_cmd      = 0.0f;
  * correction > 0 → 右转 → 不补偿
  * correction = 0 → 直行 → 不补偿
  */
-#define GRAY_TEMP_MECH_COMP_ENABLE  1
+#define GRAY_TEMP_MECH_COMP_ENABLE  0
 #define GRAY_LEFT_TURN_GAIN         1.03f
 #define GRAY_RIGHT_TURN_GAIN        1.00f
 
@@ -1727,6 +1733,19 @@ skip_center_catchup: ;
 #define OVAL_BAND_UPGRADE_SAMPLES  6U  /* 30ms/5ms, 逐级升档确认 */
 #define OVAL_EXTREME_OUTER_BOOST  12.0f /* 单X1/X8外轮增强 */
 
+/*==========================================================================
+ * V2 近中心右转前馈: +3.0 mm/s, 抵消持续左偏
+ *==========================================================================*/
+#ifndef OVAL_V2_STRAIGHT_TRIM_ENABLE
+#define OVAL_V2_STRAIGHT_TRIM_ENABLE            1
+#endif
+#define OVAL_V2_STRAIGHT_TRIM_MM_S               3.0f
+#define OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10      10
+#define OVAL_V2_STRAIGHT_TRIM_CONFIRM_SAMPLES    12U
+#define OVAL_V2_STRAIGHT_TRIM_RISE_MM_S           0.5f
+#define OVAL_V2_STRAIGHT_TRIM_FALL_MM_S           1.0f
+#define OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM           0.5f
+
 void Gray8_OvalTrack(void)
 {
     uint8_t buf[8];
@@ -1936,6 +1955,12 @@ void Gray8_OvalTrack_V2(void)
     static uint32_t stat_lost      = 0U;
     static uint32_t stat_clip      = 0U;
 
+    /*--- V2近中心右转前馈 ---*/
+    static float    straight_trim_cmd        = 0.0f;
+    static uint16_t straight_trim_stable_cnt = 0U;
+    static uint8_t  straight_trim_active     = 0U;
+    static uint32_t straight_trim_entry_cnt  = 0U;
+
     /* Flag_Stop边沿: 启停遥测生命周期 */
     if (Flag_Stop == 0U && prev_flag_stop_v2 != 0U) {
         v2_was_stopped = 1U;  /* 1→0: 开始运行, 触发下方复位 */
@@ -1982,6 +2007,10 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_x1x8  = 0U;
         oval_v2_disp_lost  = 0U;
         oval_v2_disp_clip  = 0U;
+        straight_trim_cmd        = 0.0f;
+        straight_trim_stable_cnt = 0U;
+        straight_trim_active     = 0U;
+        straight_trim_entry_cnt  = 0U;
     }
 
     /* 运行计时: 仅Flag_Stop=0时累加 */
@@ -2005,6 +2034,9 @@ void Gray8_OvalTrack_V2(void)
 
     /* 读取传感器 */
     Gray8_ReadAll(buf);
+
+    /* V2在本函数内完成一次独立8路扫描，序号必须随扫描推进。 */
+    sensor_frame.sample_seq = ++sample_seq_counter;
 
     /* 计算加权误差 */
     for (i = 0; i < 8; i++) {
@@ -2114,6 +2146,48 @@ void Gray8_OvalTrack_V2(void)
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
+
+#if OVAL_V2_STRAIGHT_TRIM_ENABLE
+    /* 近中心右转前馈: 仅在直线段生效 */
+    {
+        int16_t abs_err = (error_x10 >= 0) ? error_x10 : -error_x10;
+        uint8_t edge_hit = (gray_line[0] | gray_line[1] | gray_line[6] | gray_line[7]);
+        float abs_d = (d_filtered >= 0.0f) ? d_filtered : -d_filtered;
+        uint8_t trim_ok = (active_count >= 1U && active_count <= 4U &&
+                           abs_err <= OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10 &&
+                           abs_d <= OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM &&
+                           edge_hit == 0U) ? 1U : 0U;
+
+        if (trim_ok) {
+            if (!straight_trim_active) {
+                straight_trim_stable_cnt++;
+                if (straight_trim_stable_cnt >= OVAL_V2_STRAIGHT_TRIM_CONFIRM_SAMPLES) {
+                    straight_trim_active = 1U;
+                    straight_trim_entry_cnt++;
+                }
+            }
+            if (straight_trim_active) {
+                if (straight_trim_cmd < OVAL_V2_STRAIGHT_TRIM_MM_S) {
+                    straight_trim_cmd += OVAL_V2_STRAIGHT_TRIM_RISE_MM_S;
+                    if (straight_trim_cmd > OVAL_V2_STRAIGHT_TRIM_MM_S)
+                        straight_trim_cmd = OVAL_V2_STRAIGHT_TRIM_MM_S;
+                }
+            }
+        } else {
+            if (straight_trim_active || straight_trim_stable_cnt > 0U) {
+                if (straight_trim_cmd > 0.0f) {
+                    straight_trim_cmd -= OVAL_V2_STRAIGHT_TRIM_FALL_MM_S;
+                    if (straight_trim_cmd < 0.0f)
+                        straight_trim_cmd = 0.0f;
+                } else {
+                    straight_trim_active = 0U;
+                    straight_trim_stable_cnt = 0U;
+                }
+            }
+        }
+        correction += straight_trim_cmd;
+    }
+#endif
     if (correction >  OVAL_MAX_CORRECTION) {
         stat_clip++;
         correction =  OVAL_MAX_CORRECTION;
@@ -2218,4 +2292,10 @@ void Gray8_OvalTrack_V2(void)
     gray_dynamic_base_speed = base_cmd;
     gray_line_lost = (active_count == 0U) ? 1U : 0U;
     gray_curve_subzone = 0;
+
+    /* 直线前馈诊断量同步 */
+    oval_v2_straight_trim_active        = straight_trim_active;
+    oval_v2_straight_trim_cmd           = straight_trim_cmd;
+    oval_v2_straight_trim_stable_samples = straight_trim_stable_cnt;
+    oval_v2_straight_trim_entry_count   = straight_trim_entry_cnt;
 }
