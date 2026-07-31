@@ -2115,24 +2115,24 @@ void Gray8_OvalTrack_V2(void)
             float d_raw;
             int16_t abs_x10_d = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float kd_eff;
-            // if (abs_x10_d <= 20) {
-            //     kd_eff = 0.65f;
-            // } else if (abs_x10_d < 50) {
-            //     kd_eff = 0.65f - ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
-            // } else {
-            //     kd_eff = 0.30f;
-            // }
-            if (abs_x10_d <= 10) {
-                kd_eff = 0.80f;
-            } else if (abs_x10_d < 20) {
-                kd_eff = 0.80f -
-                        ((float)abs_x10_d - 10.0f) * (0.15f / 10.0f);
+            if (abs_x10_d <= 20) {
+                kd_eff = 0.65f;
             } else if (abs_x10_d < 50) {
-                kd_eff = 0.65f -
-                        ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
+                kd_eff = 0.65f - ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
             } else {
                 kd_eff = 0.30f;
             }
+            // if (abs_x10_d <= 10) {
+            //     kd_eff = 0.80f;
+            // } else if (abs_x10_d < 20) {
+            //     kd_eff = 0.80f -
+            //             ((float)abs_x10_d - 10.0f) * (0.15f / 10.0f);
+            // } else if (abs_x10_d < 50) {
+            //     kd_eff = 0.65f -
+            //             ((float)abs_x10_d - 20.0f) * (0.35f / 30.0f);
+            // } else {
+            //     kd_eff = 0.30f;
+            // }
             if (error_delta > 5.0f)  error_delta = 5.0f;
             if (error_delta < -5.0f) error_delta = -5.0f;
             d_raw = kd_eff * error_delta;
