@@ -68,6 +68,10 @@ volatile float    oval_v2_straight_trim_cmd           = 0.0f;
 volatile uint16_t oval_v2_straight_trim_stable_samples = 0U;
 volatile uint32_t oval_v2_straight_trim_entry_count   = 0U;
 
+/* V2白底测试诊断 */
+volatile float   oval_v2_straight_test_trim_applied = 0.0f;
+volatile uint8_t oval_v2_straight_test_locked        = 0U;
+
 volatile uint8_t gray_reacquire_cycles    = 0;
 volatile uint8_t gray_target_curve_state  = 0;
 
@@ -1739,7 +1743,7 @@ skip_center_catchup: ;
 #ifndef OVAL_V2_STRAIGHT_TRIM_ENABLE
 #define OVAL_V2_STRAIGHT_TRIM_ENABLE            1
 #endif
-#define OVAL_V2_STRAIGHT_TRIM_MM_S               3.0f
+#define OVAL_V2_STRAIGHT_TRIM_MM_S               40.0f
 #define OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10      10
 #define OVAL_V2_STRAIGHT_TRIM_CONFIRM_SAMPLES    12U
 #define OVAL_V2_STRAIGHT_TRIM_RISE_MM_S           0.5f
@@ -1754,7 +1758,7 @@ skip_center_catchup: ;
 /* V2白底直行诊断模式: 1=启用, 0=恢复正式循迹 */
 #define OVAL_V2_STRAIGHT_TEST_ENABLE       1
 #define OVAL_V2_STRAIGHT_TEST_SPEED_MM_S   225.0f
-#define OVAL_V2_STRAIGHT_TEST_TRIM_MM_S      0.0f
+#define OVAL_V2_STRAIGHT_TEST_TRIM_MM_S      3.0f
 
 void Gray8_OvalTrack(void)
 {
@@ -1975,6 +1979,7 @@ void Gray8_OvalTrack_V2(void)
     /*--- V2进入中心反向制动 ---*/
     static uint8_t  v2_center_brake_remaining = 0U;
     static int8_t   v2_center_brake_side      = 0;
+    static uint8_t  v2_straight_test_locked   = 0U;
 
     /* Flag_Stop边沿: 启停遥测生命周期 */
     if (Flag_Stop == 0U && prev_flag_stop_v2 != 0U) {
@@ -2028,6 +2033,9 @@ void Gray8_OvalTrack_V2(void)
         straight_trim_entry_cnt  = 0U;
         v2_center_brake_remaining = 0U;
         v2_center_brake_side      = 0;
+        v2_straight_test_locked   = 0U;
+        oval_v2_straight_test_locked       = 0U;
+        oval_v2_straight_test_trim_applied = 0.0f;
     }
 
     /* 运行计时: 仅Flag_Stop=0时累加 */
@@ -2069,44 +2077,46 @@ void Gray8_OvalTrack_V2(void)
 
 #if OVAL_V2_STRAIGHT_TEST_ENABLE
     /*=== 白底直行诊断: 旁路灰度循迹, 全白直行, 遇黑锁停 ===*/
-    {
-        static uint8_t test_locked = 0U;
-        if (v2_was_stopped) test_locked = 0U;
 
-        if (test_locked == 0U && active_count > 0U) {
-            test_locked = 1U;
-            base_cmd = 0.0f;
-            MotorA.Target_Encoder = 0.0f;
-            MotorB.Target_Encoder = 0.0f;
-            gray_track_left_cmd   = 0.0f;
-            gray_track_right_cmd  = 0.0f;
-            gray_track_correction = 0.0f;
-            gray_dynamic_base_speed = 0.0f;
-            gray_line_lost = 1U;
-            gray_curve_subzone = 0;
-            return;
-        }
-        if (test_locked) {
-            MotorA.Target_Encoder = 0.0f;
-            MotorB.Target_Encoder = 0.0f;
-            gray_track_left_cmd   = 0.0f;
-            gray_track_right_cmd  = 0.0f;
-            gray_dynamic_base_speed = 0.0f;
-            gray_line_lost = 1U;
-            return;
-        }
-        left_target  = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S + OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
-        right_target = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S - OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
-        MotorA.Target_Encoder = left_target  * 0.001f;
-        MotorB.Target_Encoder = right_target * 0.001f;
-        gray_track_left_cmd   = left_target;
-        gray_track_right_cmd  = right_target;
+    /* 遇黑锁停 (首次黑色检测) */
+    if (v2_straight_test_locked == 0U && active_count > 0U) {
+        v2_straight_test_locked = 1U;
+        oval_v2_straight_test_locked = 1U;
+        oval_v2_straight_test_trim_applied = 0.0f;
+        base_cmd = 0.0f;
+        MotorA.Target_Encoder = 0.0f;
+        MotorB.Target_Encoder = 0.0f;
+        gray_track_left_cmd   = 0.0f;
+        gray_track_right_cmd  = 0.0f;
         gray_track_correction = 0.0f;
-        gray_dynamic_base_speed = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S;
-        gray_line_lost = 0U;
+        gray_dynamic_base_speed = 0.0f;
+        gray_line_lost = 1U;
         gray_curve_subzone = 0;
         return;
     }
+    /* 锁停持续 */
+    if (v2_straight_test_locked) {
+        MotorA.Target_Encoder = 0.0f;
+        MotorB.Target_Encoder = 0.0f;
+        gray_track_left_cmd   = 0.0f;
+        gray_track_right_cmd  = 0.0f;
+        gray_dynamic_base_speed = 0.0f;
+        gray_line_lost = 1U;
+        return;
+    }
+    /* 全白: 直行 */
+    left_target  = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S + OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
+    right_target = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S - OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
+    oval_v2_straight_test_trim_applied = OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
+    MotorA.Target_Encoder = left_target  * 0.001f;
+    MotorB.Target_Encoder = right_target * 0.001f;
+    gray_track_left_cmd   = left_target;
+    gray_track_right_cmd  = right_target;
+    gray_track_correction = 0.0f;
+    gray_dynamic_base_speed = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S;
+    gray_line_lost = 0U;
+    gray_curve_subzone = 0;
+    return; /* 旁路所有后续V2控制 */
 #endif /* OVAL_V2_STRAIGHT_TEST_ENABLE */
 
     /* 丢线处理 */
@@ -2280,7 +2290,7 @@ void Gray8_OvalTrack_V2(void)
                 }
             }
         }
-        correction -= straight_trim_cmd;
+        correction += straight_trim_cmd;
     }
 #endif
 
