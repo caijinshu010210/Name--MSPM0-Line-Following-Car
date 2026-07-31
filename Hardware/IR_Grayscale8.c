@@ -1746,6 +1746,11 @@ skip_center_catchup: ;
 #define OVAL_V2_STRAIGHT_TRIM_FALL_MM_S           1.0f
 #define OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM           0.5f
 
+/* V2进入中心时反向制动 */
+#define OVAL_V2_CENTER_BRAKE_ENABLE       1
+#define OVAL_V2_CENTER_BRAKE_CORRECTION  12.0f
+#define OVAL_V2_CENTER_BRAKE_CYCLES       8U
+
 void Gray8_OvalTrack(void)
 {
     uint8_t buf[8];
@@ -1945,6 +1950,7 @@ void Gray8_OvalTrack_V2(void)
     static uint8_t  oval_v2_timed_out = 0U;
     uint8_t i;
 
+
     /*--- 圈内统计 (停车后一次性输出, OLED低频刷新) ---*/
     static float    stat_sq_sum    = 0.0f;   /* Σ(error²)   */
     static uint32_t stat_samples   = 0U;
@@ -1960,6 +1966,10 @@ void Gray8_OvalTrack_V2(void)
     static uint16_t straight_trim_stable_cnt = 0U;
     static uint8_t  straight_trim_active     = 0U;
     static uint32_t straight_trim_entry_cnt  = 0U;
+
+    /*--- V2进入中心反向制动 ---*/
+    static uint8_t  v2_center_brake_remaining = 0U;
+    static int8_t   v2_center_brake_side      = 0;
 
     /* Flag_Stop边沿: 启停遥测生命周期 */
     if (Flag_Stop == 0U && prev_flag_stop_v2 != 0U) {
@@ -2011,6 +2021,8 @@ void Gray8_OvalTrack_V2(void)
         straight_trim_stable_cnt = 0U;
         straight_trim_active     = 0U;
         straight_trim_entry_cnt  = 0U;
+        v2_center_brake_remaining = 0U;
+        v2_center_brake_side      = 0;
     }
 
     /* 运行计时: 仅Flag_Stop=0时累加 */
@@ -2140,6 +2152,27 @@ void Gray8_OvalTrack_V2(void)
             if (d_raw < -30.0f) d_raw = -30.0f;
             d_filtered += 0.25f * (d_raw - d_filtered);
         }
+
+#if OVAL_V2_CENTER_BRAKE_ENABLE
+        /* 进入中心反向制动: 上一帧 |e|∈[20,30], 当前帧 |e|<=10 */
+        if (v2_center_brake_remaining == 0U) {
+            int16_t prev_x10   = (int16_t)(prev_error + 0.5f);
+            int16_t abs_prev   = (prev_x10 >= 0) ? prev_x10 : (int16_t)(-prev_x10);
+            int16_t abs_curr   = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+            uint8_t edge_hit   = (gray_line[0] | gray_line[1] | gray_line[6] | gray_line[7]);
+            int8_t  prev_sign  = (prev_x10 > 0) ? 1 : ((prev_x10 < 0) ? -1 : 0);
+            int8_t  curr_sign  = (error_x10 > 0) ? 1 : ((error_x10 < 0) ? -1 : 0);
+            if (abs_prev >= 20 && abs_prev <= 30 &&
+                abs_curr <= 10 &&
+                prev_sign != 0 &&
+                (curr_sign == 0 || curr_sign == prev_sign) &&
+                edge_hit == 0U) {
+                v2_center_brake_side      = prev_sign;
+                v2_center_brake_remaining = OVAL_V2_CENTER_BRAKE_CYCLES;
+            }
+        }
+#endif
+
         prev_error = (float)error_x10;
         prev_sample_seq = sensor_frame.sample_seq;
     }
@@ -2148,16 +2181,18 @@ void Gray8_OvalTrack_V2(void)
     {
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
-    if (abs_x10_f <= 10.0f) {
-        kp_eff = 5.00f;
-    } else if (abs_x10_f < 20.0f) {
-        kp_eff = 5.00f + (abs_x10_f - 10.0f) * (1.10f / 10.0f);
-    } else if (abs_x10_f < 50.0f) {
-        kp_eff = 3.90f + (abs_x10_f - 20.0f) * (2.10f / 30.0f);
-    } else {
-        kp_eff = 6.0f;
-    }
-    correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+        if (abs_x10_f <= 10.0f) {
+            kp_eff = 3.20f;
+        } else if (abs_x10_f < 20.0f) {
+            kp_eff = 3.20f +
+                    (abs_x10_f - 10.0f) * (0.70f / 10.0f);
+        } else if (abs_x10_f < 50.0f) {
+            kp_eff = 3.90f +
+                    (abs_x10_f - 20.0f) * (2.10f / 30.0f);
+        } else {
+            kp_eff = 6.0f;
+        }
+        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
 
 #if OVAL_V2_STRAIGHT_TRIM_ENABLE
@@ -2201,6 +2236,23 @@ void Gray8_OvalTrack_V2(void)
         correction -= straight_trim_cmd;
     }
 #endif
+
+#if OVAL_V2_CENTER_BRAKE_ENABLE
+    /* 进入中心反向制动: 覆盖correction, 保留有效识线时降低横向速度 */
+    if (v2_center_brake_remaining > 0U) {
+        int16_t abs_curr = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
+        uint8_t edge_hit = (gray_line[0] | gray_line[1] | gray_line[6] | gray_line[7]);
+        if (active_count > 0U && abs_curr <= 10 && edge_hit == 0U) {
+            correction = -(float)v2_center_brake_side * OVAL_V2_CENTER_BRAKE_CORRECTION;
+            v2_center_brake_remaining--;
+        } else {
+            /* 条件失效或丢线: 立即清零 */
+            v2_center_brake_remaining = 0U;
+            v2_center_brake_side      = 0;
+        }
+    }
+#endif
+
     if (correction >  OVAL_MAX_CORRECTION) {
         stat_clip++;
         correction =  OVAL_MAX_CORRECTION;
