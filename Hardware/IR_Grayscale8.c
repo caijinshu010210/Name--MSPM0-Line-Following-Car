@@ -2282,7 +2282,13 @@ void Gray8_OvalTrack_V2(void)
             right_target += OVAL_EXTREME_OUTER_BOOST;
         }
     }
-
+#define OVAL_V2_EDGE_SPEED_SCALE  1.05f
+/* 边缘弯道整体提速：不影响普通近中心纠偏 */
+if ((active_count <= 2U) &&
+    ((gray_line[0] != 0U) || (gray_line[7] != 0U))) {
+    left_target  *= OVAL_V2_EDGE_SPEED_SCALE;
+    right_target *= OVAL_V2_EDGE_SPEED_SCALE;
+}
     /* 电机赋值 */
     MotorA.Target_Encoder = left_target  * 0.001f;
     MotorB.Target_Encoder = right_target * 0.001f;
