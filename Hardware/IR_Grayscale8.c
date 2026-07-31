@@ -67,6 +67,7 @@ volatile uint8_t  oval_v2_straight_trim_active       = 0U;
 volatile float    oval_v2_straight_trim_cmd           = 0.0f;
 volatile uint16_t oval_v2_straight_trim_stable_samples = 0U;
 volatile uint32_t oval_v2_straight_trim_entry_count   = 0U;
+volatile float    oval_v2_straight_trim_target        = 0.0f;
 
 volatile uint8_t gray_reacquire_cycles    = 0;
 volatile uint8_t gray_target_curve_state  = 0;
@@ -1929,6 +1930,23 @@ static float oval_v2_sqrtf(float x)
     return y;
 }
 
+/* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测) */
+static float OvalV2_GetStraightTrim(float base_cmd)
+{
+    if (base_cmd <= 180.0f)
+        return 0.846f;
+    else if (base_cmd <= 200.0f)
+        return 0.846f + (base_cmd - 180.0f) * (1.86f - 0.846f) / (200.0f - 180.0f);
+    else if (base_cmd <= 225.0f)
+        return 1.86f + (base_cmd - 200.0f) * (3.86f - 1.86f) / (225.0f - 200.0f);
+    else if (base_cmd <= 240.0f)
+        return 3.86f + (base_cmd - 225.0f) * (8.00f - 3.86f) / (240.0f - 225.0f);
+    else if (base_cmd < 260.0f)
+        return 8.00f + (base_cmd - 240.0f) * (10.39f - 8.00f) / (260.0f - 240.0f);
+    else
+        return 10.39f;
+}
+
 void Gray8_OvalTrack_V2(void)
 {
     uint8_t buf[8];
@@ -2196,7 +2214,7 @@ void Gray8_OvalTrack_V2(void)
     }
 
 #if OVAL_V2_STRAIGHT_TRIM_ENABLE
-    /* 近中心右转前馈: 仅在直线段生效 */
+    /* 近中心右转前馈: 按当前基速查表, 仅在直线段生效 */
     {
         int16_t abs_err = (error_x10 >= 0) ? error_x10 : -error_x10;
         uint8_t edge_hit = (gray_line[0] | gray_line[1] | gray_line[6] | gray_line[7]);
@@ -2205,6 +2223,9 @@ void Gray8_OvalTrack_V2(void)
                            abs_err <= OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10 &&
                            abs_d <= OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM &&
                            edge_hit == 0U) ? 1U : 0U;
+
+        /* 按当前基速查询目标前馈 */
+        oval_v2_straight_trim_target = OvalV2_GetStraightTrim(base_cmd);
 
         if (trim_ok) {
             if (!straight_trim_active) {
@@ -2215,10 +2236,14 @@ void Gray8_OvalTrack_V2(void)
                 }
             }
             if (straight_trim_active) {
-                if (straight_trim_cmd < OVAL_V2_STRAIGHT_TRIM_MM_S) {
+                if (straight_trim_cmd < oval_v2_straight_trim_target) {
                     straight_trim_cmd += OVAL_V2_STRAIGHT_TRIM_RISE_MM_S;
-                    if (straight_trim_cmd > OVAL_V2_STRAIGHT_TRIM_MM_S)
-                        straight_trim_cmd = OVAL_V2_STRAIGHT_TRIM_MM_S;
+                    if (straight_trim_cmd > oval_v2_straight_trim_target)
+                        straight_trim_cmd = oval_v2_straight_trim_target;
+                } else if (straight_trim_cmd > oval_v2_straight_trim_target) {
+                    straight_trim_cmd -= OVAL_V2_STRAIGHT_TRIM_FALL_MM_S;
+                    if (straight_trim_cmd < oval_v2_straight_trim_target)
+                        straight_trim_cmd = oval_v2_straight_trim_target;
                 }
             }
         } else {
@@ -2233,7 +2258,7 @@ void Gray8_OvalTrack_V2(void)
                 }
             }
         }
-        correction -= straight_trim_cmd;
+        correction += straight_trim_cmd; /* 正correction=左轮快/右轮慢=右转修正 */
     }
 #endif
 
