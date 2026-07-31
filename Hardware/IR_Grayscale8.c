@@ -1751,6 +1751,11 @@ skip_center_catchup: ;
 #define OVAL_V2_CENTER_BRAKE_CORRECTION  12.0f
 #define OVAL_V2_CENTER_BRAKE_CYCLES       8U
 
+/* V2白底直行诊断模式: 1=启用, 0=恢复正式循迹 */
+#define OVAL_V2_STRAIGHT_TEST_ENABLE       1
+#define OVAL_V2_STRAIGHT_TEST_SPEED_MM_S   225.0f
+#define OVAL_V2_STRAIGHT_TEST_TRIM_MM_S      0.0f
+
 void Gray8_OvalTrack(void)
 {
     uint8_t buf[8];
@@ -2061,6 +2066,48 @@ void Gray8_OvalTrack_V2(void)
         }
     }
     gray_active_count = active_count;
+
+#if OVAL_V2_STRAIGHT_TEST_ENABLE
+    /*=== 白底直行诊断: 旁路灰度循迹, 全白直行, 遇黑锁停 ===*/
+    {
+        static uint8_t test_locked = 0U;
+        if (v2_was_stopped) test_locked = 0U;
+
+        if (test_locked == 0U && active_count > 0U) {
+            test_locked = 1U;
+            base_cmd = 0.0f;
+            MotorA.Target_Encoder = 0.0f;
+            MotorB.Target_Encoder = 0.0f;
+            gray_track_left_cmd   = 0.0f;
+            gray_track_right_cmd  = 0.0f;
+            gray_track_correction = 0.0f;
+            gray_dynamic_base_speed = 0.0f;
+            gray_line_lost = 1U;
+            gray_curve_subzone = 0;
+            return;
+        }
+        if (test_locked) {
+            MotorA.Target_Encoder = 0.0f;
+            MotorB.Target_Encoder = 0.0f;
+            gray_track_left_cmd   = 0.0f;
+            gray_track_right_cmd  = 0.0f;
+            gray_dynamic_base_speed = 0.0f;
+            gray_line_lost = 1U;
+            return;
+        }
+        left_target  = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S + OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
+        right_target = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S - OVAL_V2_STRAIGHT_TEST_TRIM_MM_S;
+        MotorA.Target_Encoder = left_target  * 0.001f;
+        MotorB.Target_Encoder = right_target * 0.001f;
+        gray_track_left_cmd   = left_target;
+        gray_track_right_cmd  = right_target;
+        gray_track_correction = 0.0f;
+        gray_dynamic_base_speed = OVAL_V2_STRAIGHT_TEST_SPEED_MM_S;
+        gray_line_lost = 0U;
+        gray_curve_subzone = 0;
+        return;
+    }
+#endif /* OVAL_V2_STRAIGHT_TEST_ENABLE */
 
     /* 丢线处理 */
     if (active_count == 0U) {
