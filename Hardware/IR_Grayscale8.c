@@ -2138,9 +2138,9 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 4.37f;  /* 4.6×19/20, -5%柔化 */
+            kp_eff = 3.90f;  /* 4.6×19/20, -5%柔化 */
         } else if (abs_x10_f < 50.0f) {
-            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (1.63f / 30.0f);
+            kp_eff = 3.90f + (abs_x10_f - 20.0f) * (2.10f / 30.0f);
         } else {
             kp_eff = 6.0f;
         }
@@ -2185,7 +2185,7 @@ void Gray8_OvalTrack_V2(void)
                 }
             }
         }
-        correction += straight_trim_cmd;
+        correction -= straight_trim_cmd;
     }
 #endif
     if (correction >  OVAL_MAX_CORRECTION) {
