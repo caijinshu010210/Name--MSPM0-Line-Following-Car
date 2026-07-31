@@ -2137,14 +2137,18 @@ void Gray8_OvalTrack_V2(void)
     {
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
-        if (abs_x10_f <= 20.0f) {
-            kp_eff = 3.90f;  /* 4.6×19/20, -5%柔化 */
-        } else if (abs_x10_f < 50.0f) {
-            kp_eff = 3.90f + (abs_x10_f - 20.0f) * (2.10f / 30.0f);
-        } else {
-            kp_eff = 6.0f;
-        }
-        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+    if (abs_x10_f <= 10.0f) {
+        kp_eff = 3.50f;
+    } else if (abs_x10_f < 20.0f) {
+        kp_eff = 3.50f +
+                (abs_x10_f - 10.0f) * (0.40f / 10.0f);
+    } else if (abs_x10_f < 50.0f) {
+        kp_eff = 3.90f +
+                (abs_x10_f - 20.0f) * (2.10f / 30.0f);
+    } else {
+        kp_eff = 6.0f;
+    }
+    correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
 
 #if OVAL_V2_STRAIGHT_TRIM_ENABLE
