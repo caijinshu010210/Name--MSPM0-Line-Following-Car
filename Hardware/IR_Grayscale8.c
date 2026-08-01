@@ -1738,7 +1738,7 @@ skip_center_catchup: ;
  *==========================================================================*/
 
 /*--- 模块1: 速度曲线 (base_cmd) ---*/
-#define OVL_SPEED_CENTER        255.0f  /* |e|=0 中心基速 mm/s */
+#define OVL_SPEED_CENTER        245.0f  /* |e|=0 中心基速 mm/s */
 #define OVL_SPEED_ERR2          220.0f  /* |e|=2 速度 mm/s */
 #define OVL_SPEED_ERR4          188.0f  /* |e|=4 速度 mm/s */
 #define OVL_SPEED_ERR6          150.0f  /* |e|≥6 速度 mm/s */
@@ -1754,23 +1754,30 @@ skip_center_catchup: ;
 #define OVL_KP_LE20             3.75f   /* |e|≤20 P增益 */
 #define OVL_KP_GE50             5.50f   /* |e|≥50 P增益 */
 /* D增益曲线: kd_eff = f(|error_x10|) */
-#define OVL_KD_LE20             0.45f   /* |e|≤20 D增益 */
-#define OVL_KD_GE50             0.65f   /* |e|≥50 D增益 */
+#define OVL_KD_LE20             0.75f   /* |e|≤20 D增益 */
+#define OVL_KD_GE50             0.75f   /* |e|≥50 D增益 */
+/* 方向补偿: 左转纠偏(correction<0)过强, 降低P并增强D */
+#define OVL_KP_LEFT_SCALE       1.00f   /* 左转P缩放 (1.0=关闭方向补偿) */
+#define OVL_KD_LEFT_SCALE       1.00f   /* 左转D缩放 (1.0=关闭方向补偿) */
+/* 弯道差速乘数: |e|越大差速越大, 减小转弯半径 */
+#define OVL_DIFF_LE20           1.00f   /* |e|≤20 差速乘数 (关闭) */
+#define OVL_DIFF_GE50           1.00f   /* |e|≥50 差速乘数 (关闭) */
 /* D项滤波 */
-#define OVL_D_FILTER_ALPHA      0.25f   /* D项低通系数 (0~1) */
+#define OVL_D_FILTER_ALPHA      0.50f   /* D项低通系数 (0~1), τ≈10ms */
 #define OVL_D_RAW_LIMIT        30.0f   /* d_raw限幅 */
 #define OVL_D_DELTA_LIMIT       5.0f   /* error_delta限幅 */
 
 /*--- 模块3: 直行巡航 (可选提速) ---*/
-#define OVL_CRUISE_ENABLE       1       /* 0=关闭 1=启用 */
+#define OVL_CRUISE_ENABLE       0       /* 0=关闭 1=启用 (先关闭测试基速稳定性) */
 #define OVL_CRUISE_SPEED       258.0f   /* 巡航速度 mm/s */
 #define OVL_CRUISE_ENTER        5       /* 进入阈值 |e|≤N */
 #define OVL_CRUISE_HOLD        15       /* 保持阈值 |e|≤N */
 #define OVL_CRUISE_CONFIRM     12U      /* 确认周期数 */
 
-/*--- 模块4: 机械补偿 (自学习trim) ---*/
-#define OVL_TRIM_ENABLE         1       /* 0=关闭 1=启用 */
-#define OVL_TRIM_ALPHA_DEN     256      /* 学习率分母 → τ≈1280ms */
+/*--- 模块4: 机械补偿 ---*/
+#define OVL_TRIM_STATIC        7.9f    /* 静态trim mm/s (左偏修正) */
+#define OVL_TRIM_ENABLE         0       /* 自学习trim: 0=关闭 1=启用 */
+#define OVL_TRIM_ALPHA_DEN     128      /* 学习率分母 → τ≈640ms */
 #define OVL_TRIM_MAX           20.0f    /* trim上限 mm/s */
 #define OVL_TRIM_LEARN_THRESH  10       /* 学习误差门限 |e|≤N */
 
@@ -2250,10 +2257,10 @@ void Gray8_OvalTrack_V2(void)
         prev_sample_seq = sensor_frame.sample_seq;
     }
 
-    /* 模块2: PD控制器 */
+    /* 模块2: PD控制器 (右转独立缩放) */
     {
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
-        float kp_eff;
+        float kp_eff, p_term, d_term;
         if (abs_x10_f <= 20.0f) {
             kp_eff = OVL_KP_LE20;
         } else if (abs_x10_f < 50.0f) {
@@ -2262,7 +2269,13 @@ void Gray8_OvalTrack_V2(void)
         } else {
             kp_eff = OVL_KP_GE50;
         }
-        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+        p_term = kp_eff * ((float)error_x10 / 10.0f);
+        d_term = d_filtered;
+        if (p_term < 0.0f) {  /* 左转纠偏过强: 降低P+增强D */
+            p_term *= OVL_KP_LEFT_SCALE;
+            d_term *= OVL_KD_LEFT_SCALE;
+        }
+        correction = p_term + d_term;
     }
     if (correction >  OVL_MAX_CORRECTION) {
         stat_clip++;
@@ -2272,6 +2285,9 @@ void Gray8_OvalTrack_V2(void)
         stat_clip++;
         correction = -OVL_MAX_CORRECTION;
     }
+
+    /* 模块4: 静态机械补偿 (左偏修正, correction正值=右转) */
+    correction += OVL_TRIM_STATIC;
 
 #if OVL_TRIM_ENABLE
     /* 模块4: 自学习直行机械补偿 */
@@ -2293,6 +2309,21 @@ void Gray8_OvalTrack_V2(void)
         correction += trim_learned;
     }
 #endif
+
+    /* 弯道差速乘数: 放大correction减小转弯半径, 不影响平均速度 */
+    {
+        int16_t abs_e = (error_x10 >= 0) ? error_x10 : -error_x10;
+        float diff_mult;
+        if (abs_e <= 20) {
+            diff_mult = OVL_DIFF_LE20;
+        } else if (abs_e < 50) {
+            diff_mult = OVL_DIFF_LE20 + ((float)abs_e - 20.0f) *
+                ((OVL_DIFF_GE50 - OVL_DIFF_LE20) / 30.0f);
+        } else {
+            diff_mult = OVL_DIFF_GE50;
+        }
+        correction *= diff_mult;
+    }
 
     /*--- 圈内统计 (仅有效样本) ---*/
     if (active_count > 0U) {
