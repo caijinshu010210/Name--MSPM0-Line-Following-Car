@@ -1747,7 +1747,7 @@ skip_center_catchup: ;
 #define OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM           0.5f
 
 /* V2进入中心时反向制动 */
-#define OVAL_V2_CENTER_BRAKE_ENABLE       1
+#define OVAL_V2_CENTER_BRAKE_ENABLE       0  /* test: 关闭中心制动验证左倾 */
 #define OVAL_V2_CENTER_BRAKE_CORRECTION  12.0f
 #define OVAL_V2_CENTER_BRAKE_CYCLES       8U
 
