@@ -1739,7 +1739,13 @@ skip_center_catchup: ;
 #define OVL_WHITE_PAPER_TEST    0
 #define OVL_WHITE_TEST_SPEED  260.0f   /* mm/s, 与当前中心基速一致 */
 
-/* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测) */
+/* 自学习直行机械补偿: 运行时自动测量并跟踪机械偏移 */
+#define OVL_ADAPTIVE_TRIM_ENABLE   1
+#define OVL_TRIM_ALPHA_NUM         1   /* 分子: 1 */
+#define OVL_TRIM_ALPHA_DEN       256   /* 分母: 256 → τ≈1280ms */
+#define OVL_TRIM_MAX_MM_S        20.0f /* 上限防异常 */
+
+/* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测, 备用) */
 static float OvalV2_GetStraightTrim(float base_cmd)
 {
     if (base_cmd <= 180.0f)
@@ -2229,6 +2235,28 @@ void Gray8_OvalTrack_V2(void)
         stat_clip++;
         correction = -OVAL_MAX_CORRECTION;
     }
+
+#if OVL_ADAPTIVE_TRIM_ENABLE
+    /* 自学习直行机械补偿: 直线段缓慢跟踪PD输出作为trim基线 */
+    {
+        static float trim_learned = 0.0f;
+        int16_t abs_e = (error_x10 >= 0) ? error_x10 : -error_x10;
+        uint8_t edge_hit = (gray_line[0] | gray_line[1] |
+                            gray_line[6] | gray_line[7]);
+        uint8_t learn_ok = (abs_e <= 10) && (edge_hit == 0U) &&
+                           (active_count >= 1U) && (active_count <= 4U) &&
+                           (gray_line_lost == 0U) ? 1U : 0U;
+        /* 学习: 从PD输出(前馈前)缓慢提取机械偏移 */
+        if (learn_ok != 0U) {
+            float diff = correction - trim_learned;
+            trim_learned += diff / (float)OVL_TRIM_ALPHA_DEN;
+        }
+        if (trim_learned >  OVL_TRIM_MAX_MM_S) trim_learned =  OVL_TRIM_MAX_MM_S;
+        if (trim_learned < -OVL_TRIM_MAX_MM_S) trim_learned = -OVL_TRIM_MAX_MM_S;
+        /* 前馈: 加速收敛, 减轻PD负担 */
+        correction += trim_learned;
+    }
+#endif
 
     /*--- 圈内统计 (仅有效样本) ---*/
     if (active_count > 0U) {
