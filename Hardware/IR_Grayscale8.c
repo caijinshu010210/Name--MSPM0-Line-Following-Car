@@ -1899,6 +1899,12 @@ volatile int16_t  ovl_diag_last_corr  = 0;
 volatile int16_t  ovl_diag_last_ltarg = 0;
 volatile int16_t  ovl_diag_last_rtarg = 0;
 
+/* V2偏移事件环形缓冲 */
+OvlDiagEvent ovl_evt_buf[OVL_EVT_BUF_CAP];
+volatile uint8_t  ovl_evt_count = 0U;
+volatile uint8_t  ovl_evt_wpos  = 0U;
+volatile uint16_t ovl_evt_seq   = 0U;
+
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
  * 锚点: |error|=0→225, 20→200, 40→168, ≥60→130
@@ -1931,6 +1937,10 @@ void Gray8_OvalTrack_V2(void)
     static uint16_t lost_cycles = 0U;
     static uint8_t  v2_was_stopped = 1U;
     static uint32_t v2_call_cnt    = 0U;
+    static uint8_t  evt_pending    = 0U;  /* 本周期有待记录的偏移事件 */
+    static uint8_t  evt_gray8_snap = 0U;  /* 事件发生时灰度快照 */
+    static int16_t  last_evt_err   = 0x7FFF;  /* 去重: 上次事件error */
+    static uint8_t  last_evt_gray8 = 0xFFU;   /* 去重: 上次事件gray8 */
     static uint8_t  prev_flag_stop_v2 = 1U;
     static uint8_t  oval_v2_timed_out = 0U;
     uint8_t i;
@@ -1999,6 +2009,23 @@ void Gray8_OvalTrack_V2(void)
         ovl_diag_last_corr  = 0;
         ovl_diag_last_ltarg = 0;
         ovl_diag_last_rtarg = 0;
+        {
+            uint8_t k;
+            for (k = 0; k < OVL_EVT_BUF_CAP; k++) {
+                ovl_evt_buf[k].seq = 0U;
+                ovl_evt_buf[k].dir = 0U;
+                ovl_evt_buf[k].error = 0;
+                ovl_evt_buf[k].corr = 0;
+                ovl_evt_buf[k].ltarg = 0;
+                ovl_evt_buf[k].rtarg = 0;
+                ovl_evt_buf[k].gray8 = 0U;
+            }
+        }
+        ovl_evt_count = 0U;
+        ovl_evt_wpos  = 0U;
+        ovl_evt_seq   = 0U;
+        last_evt_err   = 0x7FFF;
+        last_evt_gray8 = 0xFFU;
     }
 
     /* 运行计时: 仅Flag_Stop=0时累加 */
@@ -2159,9 +2186,21 @@ void Gray8_OvalTrack_V2(void)
         }
         if (cur_sign != 0) stat_prev_sign = cur_sign;
 
-        /* 离线诊断: 正/负偏移计数 */
-        if (error_x10 > 0)      ovl_diag_pos_count++;
-        else if (error_x10 < 0) ovl_diag_neg_count++;
+        /* 离线诊断: 正/负偏移计数 + 事件触发 */
+        if (error_x10 > 0) {
+            ovl_diag_pos_count++;
+            evt_pending = 1U;
+        } else if (error_x10 < 0) {
+            ovl_diag_neg_count++;
+            evt_pending = 1U;
+        }
+        if (evt_pending != 0U) {
+            evt_gray8_snap = (uint8_t)(
+                (gray_line[0] << 0) | (gray_line[1] << 1) |
+                (gray_line[2] << 2) | (gray_line[3] << 3) |
+                (gray_line[4] << 4) | (gray_line[5] << 5) |
+                (gray_line[6] << 6) | (gray_line[7] << 7));
+        }
 
         /* 单X1/X8计数 */
         if (active_count == 1U) {
@@ -2169,6 +2208,20 @@ void Gray8_OvalTrack_V2(void)
                 stat_x1x8++;
             }
         }
+    }
+
+    /* sensor_frame一致性: 全部字段就绪后递增sample_seq作为整帧提交标志 */
+    {
+        uint8_t ch;
+        for (ch = 0; ch < 8; ch++) {
+            sensor_frame.raw[ch] = gray_line[ch];
+        }
+        sensor_frame.channel_count = 8U;
+        sensor_frame.active_count  = (uint8_t)active_count;
+        sensor_frame.valid         = (active_count > 0U) ? 1U : 0U;
+        sensor_frame.error_x10     = error_x10;
+        sensor_frame.legacy_error  = (int32_t)(weighted_sum / ((active_count > 0) ? active_count : 1));
+        sensor_frame.sample_seq    = ++sample_seq_counter;
     }
 
     /* OLED低频刷新: 每40样本(~200ms), 仅Flag_Stop=0时更新 */
@@ -2235,6 +2288,30 @@ void Gray8_OvalTrack_V2(void)
     ovl_diag_last_corr  = (int16_t)(correction * 10.0f);
     ovl_diag_last_ltarg = (int16_t)left_target;
     ovl_diag_last_rtarg = (int16_t)right_target;
+
+    /* 离线诊断: 事件环形缓冲 (仅在偏移计数实际增加时记录一次, 跳过连续相同帧) */
+    if (evt_pending != 0U) {
+        OvlDiagEvent *ep;
+
+        if (error_x10 == last_evt_err && evt_gray8_snap == last_evt_gray8) {
+            evt_pending = 0U;  /* 连续相同帧: 跳过 */
+        } else {
+            ep = &ovl_evt_buf[ovl_evt_wpos];
+            ep->seq   = ovl_evt_seq;
+            ep->dir   = (error_x10 > 0) ? 1U : 0U;
+            ep->error = error_x10;
+            ep->corr  = (int16_t)(correction * 10.0f);
+            ep->ltarg = (int16_t)left_target;
+            ep->rtarg = (int16_t)right_target;
+            ep->gray8 = evt_gray8_snap;
+            last_evt_err   = error_x10;
+            last_evt_gray8 = evt_gray8_snap;
+            ovl_evt_wpos = (ovl_evt_wpos + 1U) & 0x07U;
+            if (ovl_evt_count < OVL_EVT_BUF_CAP) ovl_evt_count++;
+            ovl_evt_seq++;
+            evt_pending = 0U;
+        }
+    }
 
     /* 电机赋值 */
     MotorA.Target_Encoder = left_target  * 0.001f;

@@ -173,4 +173,20 @@ extern volatile int16_t  ovl_diag_last_corr;
 extern volatile int16_t  ovl_diag_last_ltarg;
 extern volatile int16_t  ovl_diag_last_rtarg;
 
+/* V2偏移事件环形缓冲 */
+#define OVL_EVT_BUF_CAP 8
+typedef struct {
+    uint16_t seq;    /* 事件顺序号 */
+    uint8_t  dir;    /* 1=正偏移, 0=负偏移 */
+    int16_t  error;  /* error_x10 */
+    int16_t  corr;   /* correction * 10 */
+    int16_t  ltarg;  /* left_target (mm/s) */
+    int16_t  rtarg;  /* right_target (mm/s) */
+    uint8_t  gray8;  /* gray_line[0..7] packed, bit0=sensor0 */
+} OvlDiagEvent;
+extern OvlDiagEvent ovl_evt_buf[OVL_EVT_BUF_CAP];
+extern volatile uint8_t  ovl_evt_count;   /* 有效记录数 (0~8) */
+extern volatile uint8_t  ovl_evt_wpos;    /* 下一次写入位置 */
+extern volatile uint16_t ovl_evt_seq;     /* 事件顺序号 */
+
 #endif
