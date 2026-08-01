@@ -165,6 +165,8 @@ static float    prev_right_cmd      = 0.0f;
 #define SPEED_STRAIGHT_CRUISE          258.0f  /* 252→258, ~2.4% */
 #define STRAIGHT_CRUISE_CONFIRM_CYCLES     12U
 #define STRAIGHT_CRUISE_MAX_ERROR_X10       5
+#define STRAIGHT_CRUISE_ENTER_ERROR_X10    10   /* 进入阈值: 窄 */
+#define STRAIGHT_CRUISE_HOLD_ERROR_X10     20   /* 保持阈值: 宽 */
 #define SPEED_REACQUIRE           70.0f
 
 /* 急弯分级速度 */
@@ -1202,12 +1204,12 @@ void Gray8_LineTrack(void)
     }
 
 #if STRAIGHT_CRUISE_ENABLE
-    /* 稳定直线巡航: CENTER连续稳定12周期后提速至220mm/s */
+    /* 稳定直线巡航: 进入|error|<=10确认12周期, 激活后保持到|error|<=20 */
     {
         static uint8_t cruise_stable = 0U;
-        uint8_t cruise_ok = (subzone == 0U) &&                         /* CENTER */
+        /* 非误差公共条件 */
+        uint8_t cruise_common = (subzone == 0U) &&                     /* CENTER */
             (edge_active == 0U) &&                                      /* 无边沿 */
-            (abs_error <= STRAIGHT_CRUISE_MAX_ERROR_X10) &&             /* 误差小 */
             (active_count >= 1U) && (active_count <= 4U) &&             /* 有效窄线 */
             (corner_state == CORNER_STATE_IDLE) &&                      /* 非角点 */
             (gray_line_lost == 0U) &&                                   /* 未丢线 */
@@ -1215,15 +1217,32 @@ void Gray8_LineTrack(void)
             (corner_candidate_left == 0U) &&
             (corner_candidate_right == 0U) &&
             (post_turn_recovery == 0U) ? 1U : 0U;                      /* 非弯后恢复 */
-        if (cruise_ok != 0U) {
+        /* 进入条件: 窄阈值 (确认计数用) */
+        uint8_t cruise_enter = cruise_common &&
+            (abs_error <= STRAIGHT_CRUISE_ENTER_ERROR_X10) ? 1U : 0U;
+        /* 保持条件: 宽阈值 (激活后维持用) */
+        uint8_t cruise_hold = cruise_common &&
+            (abs_error <= STRAIGHT_CRUISE_HOLD_ERROR_X10) ? 1U : 0U;
+        /* 确认: 连续满足进入条件达12周期 */
+        if (cruise_enter != 0U) {
             cruise_stable++;
             if (cruise_stable >= STRAIGHT_CRUISE_CONFIRM_CYCLES) {
-                dyn_base = SPEED_STRAIGHT_CRUISE;
-                if (gray_straight_cruise_active == 0U) {
-                    gray_straight_cruise_active = 1U;
-                    gray_straight_cruise_entry_count++;
+                /* 激活后用保持条件判断是否继续巡航 */
+                if (cruise_hold != 0U) {
+                    dyn_base = SPEED_STRAIGHT_CRUISE;
+                    if (gray_straight_cruise_active == 0U) {
+                        gray_straight_cruise_active = 1U;
+                        gray_straight_cruise_entry_count++;
+                    }
+                    gray_straight_cruise_stable_cycles = cruise_stable;
+                } else {
+                    if (gray_straight_cruise_active != 0U) {
+                        gray_straight_cruise_active = 0U;
+                        gray_straight_cruise_exit_count++;
+                    }
+                    cruise_stable = 0U;
+                    gray_straight_cruise_stable_cycles = 0U;
                 }
-                gray_straight_cruise_stable_cycles = cruise_stable;
             }
         } else {
             if (gray_straight_cruise_active != 0U) {
