@@ -164,4 +164,13 @@ void Gray8_GetPostTurnAlignCommands(float base_speed,
                                     float *left_cmd,
                                     float *right_cmd);
 
+/* V2离线诊断快照 (停车后OLED显示用) */
+extern volatile uint8_t  ovl_diag_valid;
+extern volatile uint16_t ovl_diag_pos_count;
+extern volatile uint16_t ovl_diag_neg_count;
+extern volatile int16_t  ovl_diag_last_err;
+extern volatile int16_t  ovl_diag_last_corr;
+extern volatile int16_t  ovl_diag_last_ltarg;
+extern volatile int16_t  ovl_diag_last_rtarg;
+
 #endif

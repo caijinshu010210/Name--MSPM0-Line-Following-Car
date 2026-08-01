@@ -1890,6 +1890,15 @@ volatile uint16_t oval_v2_disp_x1x8  = 0U;
 volatile uint16_t oval_v2_disp_lost  = 0U;
 volatile uint16_t oval_v2_disp_clip  = 0U;
 
+/* V2离线诊断快照 */
+volatile uint8_t  ovl_diag_valid      = 0U;
+volatile uint16_t ovl_diag_pos_count  = 0U;
+volatile uint16_t ovl_diag_neg_count  = 0U;
+volatile int16_t  ovl_diag_last_err   = 0;
+volatile int16_t  ovl_diag_last_corr  = 0;
+volatile int16_t  ovl_diag_last_ltarg = 0;
+volatile int16_t  ovl_diag_last_rtarg = 0;
+
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
  * 锚点: |error|=0→225, 20→200, 40→168, ≥60→130
@@ -1951,6 +1960,7 @@ void Gray8_OvalTrack_V2(void)
             oval_v2_disp_clip  = (uint16_t)stat_clip;
         }
         oval_v2_running = 0U;
+        ovl_diag_valid  = 1U;  /* 用户停车: 标记快照有效 */
     }
     prev_flag_stop_v2 = Flag_Stop;
 
@@ -1982,6 +1992,13 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_x1x8  = 0U;
         oval_v2_disp_lost  = 0U;
         oval_v2_disp_clip  = 0U;
+        ovl_diag_valid      = 0U;
+        ovl_diag_pos_count  = 0U;
+        ovl_diag_neg_count  = 0U;
+        ovl_diag_last_err   = 0;
+        ovl_diag_last_corr  = 0;
+        ovl_diag_last_ltarg = 0;
+        ovl_diag_last_rtarg = 0;
     }
 
     /* 运行计时: 仅Flag_Stop=0时累加 */
@@ -2142,6 +2159,10 @@ void Gray8_OvalTrack_V2(void)
         }
         if (cur_sign != 0) stat_prev_sign = cur_sign;
 
+        /* 离线诊断: 正/负偏移计数 */
+        if (error_x10 > 0)      ovl_diag_pos_count++;
+        else if (error_x10 < 0) ovl_diag_neg_count++;
+
         /* 单X1/X8计数 */
         if (active_count == 1U) {
             if (gray_line[0] != 0U || gray_line[7] != 0U) {
@@ -2208,6 +2229,12 @@ void Gray8_OvalTrack_V2(void)
             right_target += OVAL_EXTREME_OUTER_BOOST;
         }
     }
+
+    /* 离线诊断: 每周期更新最后error/correction/目标速度 */
+    ovl_diag_last_err   = error_x10;
+    ovl_diag_last_corr  = (int16_t)(correction * 10.0f);
+    ovl_diag_last_ltarg = (int16_t)left_target;
+    ovl_diag_last_rtarg = (int16_t)right_target;
 
     /* 电机赋值 */
     MotorA.Target_Encoder = left_target  * 0.001f;

@@ -169,3 +169,55 @@ void DataScope(void) {
         // uart0_send_char(DataScope_OutPut_Buffer[i]);  // 如需发送, 取消注释
     }
 }
+
+/*
+ * OVL离线诊断页面 (停车后显示)
+ * 前提: 仅在Run_Mode==2、Flag_Stop!=0、ovl_diag_valid!=0时调用
+ *       此时5ms循迹已停止, 不存在与控制路径的竞争
+ */
+void ovl_offline_show(void) {
+    uint16_t abs_val;
+    memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
+
+    /* 第1行: 固定识别文字 */
+    OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V1");
+
+    /* 第2行: 快照有效性 */
+    OLED_ShowString(0, 12, (const uint8_t *)"SNAP:");
+    OLED_ShowString(42, 12, ovl_diag_valid ? (const uint8_t *)"OK" : (const uint8_t *)"--");
+
+    /* 第3行: 正/负偏移次数 */
+    OLED_ShowString(0, 24, (const uint8_t *)"+");
+    OLED_ShowNumber(8, 24, ovl_diag_pos_count, 5, 12);
+    OLED_ShowString(56, 24, (const uint8_t *)"-");
+    OLED_ShowNumber(64, 24, ovl_diag_neg_count, 5, 12);
+
+    /* 第4行: 最后error和correction */
+    OLED_ShowString(0, 36, (const uint8_t *)"E");
+    abs_val = (uint16_t)(ovl_diag_last_err >= 0 ? ovl_diag_last_err : -ovl_diag_last_err);
+    if (ovl_diag_last_err < 0) OLED_ShowString(8, 36, (const uint8_t *)"-");
+    OLED_ShowNumber(16, 36, abs_val, 4, 12);
+    OLED_ShowString(48, 36, (const uint8_t *)"C");
+    abs_val = (uint16_t)(ovl_diag_last_corr >= 0 ? ovl_diag_last_corr : -ovl_diag_last_corr);
+    if (ovl_diag_last_corr < 0) OLED_ShowString(56, 36, (const uint8_t *)"-");
+    OLED_ShowNumber(64, 36, abs_val, 4, 12);
+
+    /* 第5行: 停车时左右目标速度 */
+    OLED_ShowString(0, 48, (const uint8_t *)"L");
+    if (ovl_diag_last_ltarg < 0) {
+        OLED_ShowString(8, 48, (const uint8_t *)"-");
+        OLED_ShowNumber(16, 48, (uint16_t)(-ovl_diag_last_ltarg), 4, 12);
+    } else {
+        OLED_ShowNumber(16, 48, (uint16_t)ovl_diag_last_ltarg, 4, 12);
+    }
+    OLED_ShowString(56, 48, (const uint8_t *)"R");
+    if (ovl_diag_last_rtarg < 0) {
+        OLED_ShowString(64, 48, (const uint8_t *)"-");
+        OLED_ShowNumber(72, 48, (uint16_t)(-ovl_diag_last_rtarg), 4, 12);
+    } else {
+        OLED_ShowNumber(72, 48, (uint16_t)ovl_diag_last_rtarg, 4, 12);
+    }
+    OLED_ShowString(100, 48, (const uint8_t *)"mm");
+
+    OLED_Refresh_Gram();
+}

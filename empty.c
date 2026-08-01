@@ -142,7 +142,10 @@ int main(void)
         TIMER0_PollService();
         BTBufferHandler();    // 蓝牙数据缓冲区处理
         TIMER0_PollService();
-        oled_show();         //  OLED显示函数
+        if (Run_Mode == 2 && Flag_Stop && ovl_diag_valid)
+            ovl_offline_show();  // OVL离线诊断页面
+        else
+            oled_show();         //  OLED显示函数
         TIMER0_PollService();
         Relay_ButtonTask();  //  电磁铁按键检测
         APP_Show();          //  APP显示函数
