@@ -1732,18 +1732,54 @@ skip_center_catchup: ;
 }
 
 /*==========================================================================
- * 白纸测试: 两轮同速直行, 检查机械偏转
- * 启用后忽略传感器, 以TEST_SPEED固定前进
- * 测试完后务必改回0
+ * OVL参数总表 — 按模块分组, 每组可独立调参
+ * 模块1: 速度曲线  模块2: PD控制器  模块3: 直行巡航
+ * 模块4: 机械补偿  模块5: 诊断/OLED  模块6: 调试工具
  *==========================================================================*/
-#define OVL_WHITE_PAPER_TEST    0
-#define OVL_WHITE_TEST_SPEED  260.0f   /* mm/s, 与当前中心基速一致 */
 
-/* 自学习直行机械补偿: 运行时自动测量并跟踪机械偏移 */
-#define OVL_ADAPTIVE_TRIM_ENABLE   1
-#define OVL_TRIM_ALPHA_NUM         1   /* 分子: 1 */
-#define OVL_TRIM_ALPHA_DEN       256   /* 分母: 256 → τ≈1280ms */
-#define OVL_TRIM_MAX_MM_S        20.0f /* 上限防异常 */
+/*--- 模块1: 速度曲线 (base_cmd) ---*/
+#define OVL_SPEED_CENTER        255.0f  /* |e|=0 中心基速 mm/s */
+#define OVL_SPEED_ERR2          220.0f  /* |e|=2 速度 mm/s */
+#define OVL_SPEED_ERR4          188.0f  /* |e|=4 速度 mm/s */
+#define OVL_SPEED_ERR6          150.0f  /* |e|≥6 速度 mm/s */
+#define OVL_SLEW_DOWN          15.0f   /* 降速限幅 mm/s/周期 */
+#define OVL_SLEW_UP             8.0f   /* 升速限幅 mm/s/周期 */
+#define OVL_LOST_SPEED         70.0f   /* 丢线低速 mm/s */
+#define OVL_LOST_CYCLES        40U     /* 丢线超时周期 (200ms) */
+#define OVL_EXTREME_BOOST      12.0f   /* 单X1/X8外轮增强 mm/s */
+#define OVL_MAX_CORRECTION     80.0f   /* correction总限幅 mm/s */
+
+/*--- 模块2: PD控制器 (correction = P + D) ---*/
+/* P增益曲线: kp_eff = f(|error_x10|) */
+#define OVL_KP_LE20             3.75f   /* |e|≤20 P增益 */
+#define OVL_KP_GE50             5.50f   /* |e|≥50 P增益 */
+/* D增益曲线: kd_eff = f(|error_x10|) */
+#define OVL_KD_LE20             0.45f   /* |e|≤20 D增益 */
+#define OVL_KD_GE50             0.65f   /* |e|≥50 D增益 */
+/* D项滤波 */
+#define OVL_D_FILTER_ALPHA      0.25f   /* D项低通系数 (0~1) */
+#define OVL_D_RAW_LIMIT        30.0f   /* d_raw限幅 */
+#define OVL_D_DELTA_LIMIT       5.0f   /* error_delta限幅 */
+
+/*--- 模块3: 直行巡航 (可选提速) ---*/
+#define OVL_CRUISE_ENABLE       1       /* 0=关闭 1=启用 */
+#define OVL_CRUISE_SPEED       258.0f   /* 巡航速度 mm/s */
+#define OVL_CRUISE_ENTER        5       /* 进入阈值 |e|≤N */
+#define OVL_CRUISE_HOLD        15       /* 保持阈值 |e|≤N */
+#define OVL_CRUISE_CONFIRM     12U      /* 确认周期数 */
+
+/*--- 模块4: 机械补偿 (自学习trim) ---*/
+#define OVL_TRIM_ENABLE         1       /* 0=关闭 1=启用 */
+#define OVL_TRIM_ALPHA_DEN     256      /* 学习率分母 → τ≈1280ms */
+#define OVL_TRIM_MAX           20.0f    /* trim上限 mm/s */
+#define OVL_TRIM_LEARN_THRESH  10       /* 学习误差门限 |e|≤N */
+
+/*--- 模块5: 诊断/OLED (可选) ---*/
+/* 由show.c中的ovl_offline_show()处理, 参数在show.c */
+
+/*--- 模块6: 调试工具 ---*/
+#define OVL_WHITE_PAPER_TEST    0       /* 0=关闭 1=白纸测试 */
+#define OVL_WHITE_TEST_SPEED  255.0f    /* 白纸测试速度 mm/s */
 
 /* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测, 备用) */
 static float OvalV2_GetStraightTrim(float base_cmd)
@@ -1957,8 +1993,7 @@ volatile uint16_t ovl_evt_seq   = 0U;
 
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
- * 锚点: |error|=0→255, 20→220, 40→188, ≥60→150
- * slew: 降速≤15/样本, 升速≤8/样本
+ * 参数由OVL参数总表统一管理, 见文件头部模块1-6
  *==========================================================================*/
 static float oval_v2_sqrtf(float x)
 {
@@ -2137,7 +2172,7 @@ void Gray8_OvalTrack_V2(void)
         if (lost_cycles == 1U) {
             stat_lost++;  /* 边沿: 仅首次全白周期加1 */
         }
-        if (lost_cycles > OVAL_LOST_CYCLES) {
+        if (lost_cycles > OVL_LOST_CYCLES) {
             /* 超时停车: 输出圈内统计 */
             if (stat_samples > 0U) {
                 float rms = oval_v2_sqrtf(stat_sq_sum / (float)stat_samples);
@@ -2198,62 +2233,63 @@ void Gray8_OvalTrack_V2(void)
             int16_t abs_x10_d = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float kd_eff;
             if (abs_x10_d <= 20) {
-                kd_eff = 0.45f;
+                kd_eff = OVL_KD_LE20;
             } else if (abs_x10_d < 50) {
-                kd_eff = 0.45f + ((float)abs_x10_d - 20.0f) * (0.20f / 30.0f);
+                kd_eff = OVL_KD_LE20 + ((float)abs_x10_d - 20.0f) *
+                    ((OVL_KD_GE50 - OVL_KD_LE20) / 30.0f);
             } else {
-                kd_eff = 0.65f;
+                kd_eff = OVL_KD_GE50;
             }
-            if (error_delta > 5.0f)  error_delta = 5.0f;
-            if (error_delta < -5.0f) error_delta = -5.0f;
+            if (error_delta >  OVL_D_DELTA_LIMIT) error_delta =  OVL_D_DELTA_LIMIT;
+            if (error_delta < -OVL_D_DELTA_LIMIT) error_delta = -OVL_D_DELTA_LIMIT;
             d_raw = kd_eff * error_delta;
-            if (d_raw > 30.0f)  d_raw = 30.0f;
-            if (d_raw < -30.0f) d_raw = -30.0f;
-            d_filtered += 0.25f * (d_raw - d_filtered);
+            if (d_raw >  OVL_D_RAW_LIMIT) d_raw =  OVL_D_RAW_LIMIT;
+            if (d_raw < -OVL_D_RAW_LIMIT) d_raw = -OVL_D_RAW_LIMIT;
+            d_filtered += OVL_D_FILTER_ALPHA * (d_raw - d_filtered);
         }
         prev_sample_seq = sensor_frame.sample_seq;
     }
 
-    /* 连续分区P: 近中心降低, 大误差保持6.0 */
+    /* 模块2: PD控制器 */
     {
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 3.75f;  /* 近中心稳定优先 */
+            kp_eff = OVL_KP_LE20;
         } else if (abs_x10_f < 50.0f) {
-            kp_eff = 3.75f + (abs_x10_f - 20.0f) * (1.75f / 30.0f);
+            kp_eff = OVL_KP_LE20 + (abs_x10_f - 20.0f) *
+                ((OVL_KP_GE50 - OVL_KP_LE20) / 30.0f);
         } else {
-            kp_eff = 5.50f;  /* 降低弯道P, 减少过冲 */
+            kp_eff = OVL_KP_GE50;
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
-    if (correction >  OVAL_MAX_CORRECTION) {
+    if (correction >  OVL_MAX_CORRECTION) {
         stat_clip++;
-        correction =  OVAL_MAX_CORRECTION;
+        correction =  OVL_MAX_CORRECTION;
     }
-    if (correction < -OVAL_MAX_CORRECTION) {
+    if (correction < -OVL_MAX_CORRECTION) {
         stat_clip++;
-        correction = -OVAL_MAX_CORRECTION;
+        correction = -OVL_MAX_CORRECTION;
     }
 
-#if OVL_ADAPTIVE_TRIM_ENABLE
-    /* 自学习直行机械补偿: 直线段缓慢跟踪PD输出作为trim基线 */
+#if OVL_TRIM_ENABLE
+    /* 模块4: 自学习直行机械补偿 */
     {
         static float trim_learned = 0.0f;
         int16_t abs_e = (error_x10 >= 0) ? error_x10 : -error_x10;
         uint8_t edge_hit = (gray_line[0] | gray_line[1] |
                             gray_line[6] | gray_line[7]);
-        uint8_t learn_ok = (abs_e <= 10) && (edge_hit == 0U) &&
+        uint8_t learn_ok = (abs_e <= OVL_TRIM_LEARN_THRESH) &&
+                           (edge_hit == 0U) &&
                            (active_count >= 1U) && (active_count <= 4U) &&
                            (gray_line_lost == 0U) ? 1U : 0U;
-        /* 学习: 从PD输出(前馈前)缓慢提取机械偏移 */
         if (learn_ok != 0U) {
             float diff = correction - trim_learned;
             trim_learned += diff / (float)OVL_TRIM_ALPHA_DEN;
         }
-        if (trim_learned >  OVL_TRIM_MAX_MM_S) trim_learned =  OVL_TRIM_MAX_MM_S;
-        if (trim_learned < -OVL_TRIM_MAX_MM_S) trim_learned = -OVL_TRIM_MAX_MM_S;
-        /* 前馈: 加速收敛, 减轻PD负担 */
+        if (trim_learned >  OVL_TRIM_MAX) trim_learned =  OVL_TRIM_MAX;
+        if (trim_learned < -OVL_TRIM_MAX) trim_learned = -OVL_TRIM_MAX;
         correction += trim_learned;
     }
 #endif
@@ -2325,35 +2361,38 @@ void Gray8_OvalTrack_V2(void)
         oval_v2_disp_clip  = (uint16_t)stat_clip;
     }
 
-    /*--- 连续插值基速 ---*/
+    /* 模块1: 速度曲线 */
     {
         float base_desired;
         if (active_count == 0U) {
-            base_desired = OVAL_LOST_SPEED;
+            base_desired = OVL_LOST_SPEED;
             base_cmd     = 0.0f;
         } else {
             int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float abs_err = (float)abs_x10 / 10.0f;
 
-            /* 四锚点线性插值: 0→255, 2→220, 4→188, ≥6→150 */
+            /* 四锚点线性插值 */
             if (abs_err >= 6.0f) {
-                base_desired = 150.0f;
+                base_desired = OVL_SPEED_ERR6;
             } else if (abs_err >= 4.0f) {
-                base_desired = 188.0f + (150.0f - 188.0f) * (abs_err - 4.0f) / 2.0f;
+                base_desired = OVL_SPEED_ERR4 + (OVL_SPEED_ERR6 - OVL_SPEED_ERR4) *
+                    (abs_err - 4.0f) / 2.0f;
             } else if (abs_err >= 2.0f) {
-                base_desired = 220.0f + (188.0f - 220.0f) * (abs_err - 2.0f) / 2.0f;
+                base_desired = OVL_SPEED_ERR2 + (OVL_SPEED_ERR4 - OVL_SPEED_ERR2) *
+                    (abs_err - 2.0f) / 2.0f;
             } else {
-                base_desired = 255.0f + (220.0f - 255.0f) * abs_err / 2.0f;
+                base_desired = OVL_SPEED_CENTER + (OVL_SPEED_ERR2 - OVL_SPEED_CENTER) *
+                    abs_err / 2.0f;
             }
 
-            /* 非对称slew: 降速≤15/样本, 升速≤8/样本 */
+            /* 非对称slew */
             if (base_desired < base_cmd) {
                 float delta = base_cmd - base_desired;
-                if (delta > 15.0f) delta = 15.0f;
+                if (delta > OVL_SLEW_DOWN) delta = OVL_SLEW_DOWN;
                 base_cmd -= delta;
             } else {
                 float delta = base_desired - base_cmd;
-                if (delta > 8.0f) delta = 8.0f;
+                if (delta > OVL_SLEW_UP) delta = OVL_SLEW_UP;
                 base_cmd += delta;
             }
         }
@@ -2368,9 +2407,9 @@ void Gray8_OvalTrack_V2(void)
     /* 极限单边外轮增强 */
     if (active_count == 1U) {
         if (gray_line[7] != 0U) {
-            left_target += OVAL_EXTREME_OUTER_BOOST;
+            left_target += OVL_EXTREME_BOOST;
         } else if (gray_line[0] != 0U) {
-            right_target += OVAL_EXTREME_OUTER_BOOST;
+            right_target += OVL_EXTREME_BOOST;
         }
     }
 
