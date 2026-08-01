@@ -165,8 +165,8 @@ static float    prev_right_cmd      = 0.0f;
 #define SPEED_STRAIGHT_CRUISE          258.0f  /* 252→258, ~2.4% */
 #define STRAIGHT_CRUISE_CONFIRM_CYCLES     12U
 #define STRAIGHT_CRUISE_MAX_ERROR_X10       5
-#define STRAIGHT_CRUISE_ENTER_ERROR_X10    10   /* 进入阈值: 窄 */
-#define STRAIGHT_CRUISE_HOLD_ERROR_X10     20   /* 保持阈值: 宽 */
+#define STRAIGHT_CRUISE_ENTER_ERROR_X10     5   /* 进入阈值: 更窄 */
+#define STRAIGHT_CRUISE_HOLD_ERROR_X10     15   /* 保持阈值: 收紧 */
 #define SPEED_REACQUIRE           70.0f
 
 /* 急弯分级速度 */
@@ -1926,7 +1926,7 @@ volatile uint16_t ovl_evt_seq   = 0U;
 
 /*==========================================================================
  * V2: 连续插值基速 + 非对称slew + 圈内统计
- * 锚点: |error|=0→225, 20→200, 40→168, ≥60→130
+ * 锚点: |error|=0→245, 20→210, 40→178, ≥60→140
  * slew: 降速≤15/样本, 升速≤5/样本
  *==========================================================================*/
 static float oval_v2_sqrtf(float x)
@@ -2150,9 +2150,9 @@ void Gray8_OvalTrack_V2(void)
             if (abs_x10_d <= 20) {
                 kd_eff = 0.35f;
             } else if (abs_x10_d < 50) {
-                kd_eff = 0.35f - ((float)abs_x10_d - 20.0f) * (0.05f / 30.0f);
+                kd_eff = 0.35f + ((float)abs_x10_d - 20.0f) * (0.10f / 30.0f);
             } else {
-                kd_eff = 0.30f;
+                kd_eff = 0.45f;
             }
             if (error_delta > 5.0f)  error_delta = 5.0f;
             if (error_delta < -5.0f) error_delta = -5.0f;
@@ -2169,11 +2169,11 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 3.50f;  /* 降低小误差P, 减少直线纠偏 */
+            kp_eff = 3.00f;  /* 降低小误差P, 减少直线纠偏 */
         } else if (abs_x10_f < 50.0f) {
-            kp_eff = 3.50f + (abs_x10_f - 20.0f) * (3.00f / 30.0f);
+            kp_eff = 3.00f + (abs_x10_f - 20.0f) * (2.50f / 30.0f);
         } else {
-            kp_eff = 6.50f;  /* 弯道P略增 */
+            kp_eff = 5.50f;  /* 降低弯道P, 减少过冲 */
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
@@ -2263,15 +2263,15 @@ void Gray8_OvalTrack_V2(void)
             int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float abs_err = (float)abs_x10 / 10.0f;
 
-            /* 四锚点线性插值: 0→225, 2→200, 4→168, ≥6→130 */
+            /* 四锚点线性插值: 0→245, 2→210, 4→178, ≥6→140 */
             if (abs_err >= 6.0f) {
-                base_desired = 130.0f;
+                base_desired = 140.0f;
             } else if (abs_err >= 4.0f) {
-                base_desired = 168.0f + (130.0f - 168.0f) * (abs_err - 4.0f) / 2.0f;
+                base_desired = 178.0f + (140.0f - 178.0f) * (abs_err - 4.0f) / 2.0f;
             } else if (abs_err >= 2.0f) {
-                base_desired = 200.0f + (168.0f - 200.0f) * (abs_err - 2.0f) / 2.0f;
+                base_desired = 210.0f + (178.0f - 210.0f) * (abs_err - 2.0f) / 2.0f;
             } else {
-                base_desired = 225.0f + (200.0f - 225.0f) * abs_err / 2.0f;
+                base_desired = 245.0f + (210.0f - 245.0f) * abs_err / 2.0f;
             }
 
             /* 非对称slew: 降速≤15/样本, 升速≤5/样本 */
