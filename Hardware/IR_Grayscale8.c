@@ -1740,7 +1740,6 @@ skip_center_catchup: ;
 #ifndef OVAL_V2_STRAIGHT_TRIM_ENABLE
 #define OVAL_V2_STRAIGHT_TRIM_ENABLE            1
 #endif
-#define OVAL_V2_STRAIGHT_TRIM_MM_S               3.0f
 #define OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10      10
 #define OVAL_V2_STRAIGHT_TRIM_CONFIRM_SAMPLES    12U
 #define OVAL_V2_STRAIGHT_TRIM_RISE_MM_S           0.5f
@@ -2039,6 +2038,7 @@ void Gray8_OvalTrack_V2(void)
         straight_trim_stable_cnt = 0U;
         straight_trim_active     = 0U;
         straight_trim_entry_cnt  = 0U;
+        oval_v2_straight_trim_target = 0.0f;
         v2_center_brake_remaining = 0U;
         v2_center_brake_side      = 0;
     }
@@ -2314,16 +2314,6 @@ void Gray8_OvalTrack_V2(void)
         }
     }
 
-    /* OLED低频刷新: 每40样本(~200ms), 仅Flag_Stop=0时更新 */
-    if (Flag_Stop == 0U && (v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
-        oval_v2_disp_rms   = (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f);
-        oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
-        oval_v2_disp_flips = (uint16_t)stat_flips;
-        oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
-        oval_v2_disp_lost  = (uint16_t)stat_lost;
-        oval_v2_disp_clip  = (uint16_t)stat_clip;
-    }
-
     /*--- 连续插值基速 ---*/
     {
         float base_desired;
@@ -2356,6 +2346,87 @@ void Gray8_OvalTrack_V2(void)
                 base_cmd += delta;
             }
         }
+    }
+
+    /*--- 连续分区P: 近中心降低, 大误差保持6.0 ---*/
+    {
+        float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
+        float kp_eff;
+        if (abs_x10_f <= 10.0f) {
+            kp_eff = 3.20f;
+        } else if (abs_x10_f < 20.0f) {
+            kp_eff = 3.20f +
+                    (abs_x10_f - 10.0f) * (0.70f / 10.0f);
+        } else if (abs_x10_f < 50.0f) {
+            kp_eff = 3.90f +
+                    (abs_x10_f - 20.0f) * (2.10f / 30.0f);
+        } else {
+            kp_eff = 6.0f;
+        }
+        correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
+    }
+
+#if OVAL_V2_STRAIGHT_TRIM_ENABLE
+    /* 近中心右转前馈: 按当前基速查表, 仅在直线段生效 */
+    {
+        int16_t abs_err = (error_x10 >= 0) ? error_x10 : -error_x10;
+        uint8_t edge_hit = (gray_line[0] | gray_line[1] | gray_line[6] | gray_line[7]);
+        float abs_d = (d_filtered >= 0.0f) ? d_filtered : -d_filtered;
+        uint8_t trim_ok = (active_count >= 1U && active_count <= 4U &&
+                           abs_err <= OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10 &&
+                           abs_d <= OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM &&
+                           edge_hit == 0U) ? 1U : 0U;
+
+        /* 按当前基速查询目标前馈 (本周期已更新的base_cmd) */
+        if (trim_ok) {
+            oval_v2_straight_trim_target = OvalV2_GetStraightTrim(base_cmd);
+        } else {
+            oval_v2_straight_trim_target = 0.0f;
+        }
+
+        if (trim_ok) {
+            if (!straight_trim_active) {
+                straight_trim_stable_cnt++;
+                if (straight_trim_stable_cnt >= OVAL_V2_STRAIGHT_TRIM_CONFIRM_SAMPLES) {
+                    straight_trim_active = 1U;
+                    straight_trim_entry_cnt++;
+                }
+            }
+            if (straight_trim_active) {
+                if (straight_trim_cmd < oval_v2_straight_trim_target) {
+                    straight_trim_cmd += OVAL_V2_STRAIGHT_TRIM_RISE_MM_S;
+                    if (straight_trim_cmd > oval_v2_straight_trim_target)
+                        straight_trim_cmd = oval_v2_straight_trim_target;
+                } else if (straight_trim_cmd > oval_v2_straight_trim_target) {
+                    straight_trim_cmd -= OVAL_V2_STRAIGHT_TRIM_FALL_MM_S;
+                    if (straight_trim_cmd < oval_v2_straight_trim_target)
+                        straight_trim_cmd = oval_v2_straight_trim_target;
+                }
+            }
+        } else {
+            if (straight_trim_active || straight_trim_stable_cnt > 0U) {
+                if (straight_trim_cmd > 0.0f) {
+                    straight_trim_cmd -= OVAL_V2_STRAIGHT_TRIM_FALL_MM_S;
+                    if (straight_trim_cmd < 0.0f)
+                        straight_trim_cmd = 0.0f;
+                } else {
+                    straight_trim_active = 0U;
+                    straight_trim_stable_cnt = 0U;
+                }
+            }
+        }
+        correction += straight_trim_cmd; /* 正correction=左轮快/右轮慢=右转修正 */
+    }
+#endif
+
+    /* OLED低频刷新: 每40样本(~200ms), 仅Flag_Stop=0时更新 */
+    if (Flag_Stop == 0U && (v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
+        oval_v2_disp_rms   = (int16_t)(oval_v2_sqrtf(stat_sq_sum / (float)stat_samples) * 10.0f);
+        oval_v2_disp_max   = (int16_t)(stat_max_err * 10.0f);
+        oval_v2_disp_flips = (uint16_t)stat_flips;
+        oval_v2_disp_x1x8  = (uint16_t)stat_x1x8;
+        oval_v2_disp_lost  = (uint16_t)stat_lost;
+        oval_v2_disp_clip  = (uint16_t)stat_clip;
     }
 
     /*--- 左右轮目标 ---*/
