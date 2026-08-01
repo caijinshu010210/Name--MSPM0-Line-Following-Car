@@ -171,53 +171,87 @@ void DataScope(void) {
 }
 
 /*
- * OVL离线诊断页面 (停车后显示)
+ * OVL离线诊断页面 (停车后显示, 2页自动翻页)
  * 前提: 仅在Run_Mode==2、Flag_Stop!=0、ovl_diag_valid!=0时调用
  *       此时5ms循迹已停止, 不存在与控制路径的竞争
+ * 翻页: 基于timer0_irq_entry_count (200Hz), 每3秒切换
  */
+extern volatile uint32_t timer0_irq_entry_count; /* control.c, 200Hz ISR入口计数 */
+
+#define OVL_PAGE_TICKS 600U  /* 200Hz × 3s = 600 ticks */
+
 void ovl_offline_show(void) {
+    static uint8_t  ovl_page = 0U;
+    static uint8_t  ovl_prev_valid = 0U;
+    static uint32_t ovl_page_prev_cnt = 0U;
     uint16_t abs_val;
+    uint8_t i;
+
+    /* 新一轮停车: 重置翻页状态 */
+    if (ovl_prev_valid == 0U && ovl_diag_valid != 0U) {
+        ovl_page = 0U;
+        ovl_page_prev_cnt = timer0_irq_entry_count;
+    }
+    ovl_prev_valid = ovl_diag_valid;
+
+    /* 自动翻页 */
+    {
+        uint32_t elapsed = timer0_irq_entry_count - ovl_page_prev_cnt;
+        if (elapsed >= OVL_PAGE_TICKS) {
+            ovl_page = (ovl_page + 1U) % 2U;
+            ovl_page_prev_cnt = timer0_irq_entry_count;
+        }
+    }
+
     memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
 
-    /* 第1行: 固定识别文字 */
-    OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V1");
+    if (ovl_page == 0U) {
+        /* === 第1页: 标题 + 偏移统计 + error/correction === */
+        OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V1");
 
-    /* 第2行: 快照有效性 */
-    OLED_ShowString(0, 12, (const uint8_t *)"SNAP:");
-    OLED_ShowString(42, 12, ovl_diag_valid ? (const uint8_t *)"OK" : (const uint8_t *)"--");
+        OLED_ShowString(0, 12, (const uint8_t *)"SNAP:");
+        OLED_ShowString(42, 12, ovl_diag_valid ? (const uint8_t *)"OK" : (const uint8_t *)"--");
 
-    /* 第3行: 正/负偏移次数 */
-    OLED_ShowString(0, 24, (const uint8_t *)"+");
-    OLED_ShowNumber(8, 24, ovl_diag_pos_count, 5, 12);
-    OLED_ShowString(56, 24, (const uint8_t *)"-");
-    OLED_ShowNumber(64, 24, ovl_diag_neg_count, 5, 12);
+        OLED_ShowString(0, 24, (const uint8_t *)"+");
+        OLED_ShowNumber(8, 24, ovl_diag_pos_count, 5, 12);
+        OLED_ShowString(56, 24, (const uint8_t *)"-");
+        OLED_ShowNumber(64, 24, ovl_diag_neg_count, 5, 12);
 
-    /* 第4行: 最后error和correction */
-    OLED_ShowString(0, 36, (const uint8_t *)"E");
-    abs_val = (uint16_t)(ovl_diag_last_err >= 0 ? ovl_diag_last_err : -ovl_diag_last_err);
-    if (ovl_diag_last_err < 0) OLED_ShowString(8, 36, (const uint8_t *)"-");
-    OLED_ShowNumber(16, 36, abs_val, 4, 12);
-    OLED_ShowString(48, 36, (const uint8_t *)"C");
-    abs_val = (uint16_t)(ovl_diag_last_corr >= 0 ? ovl_diag_last_corr : -ovl_diag_last_corr);
-    if (ovl_diag_last_corr < 0) OLED_ShowString(56, 36, (const uint8_t *)"-");
-    OLED_ShowNumber(64, 36, abs_val, 4, 12);
-
-    /* 第5行: 停车时左右目标速度 */
-    OLED_ShowString(0, 48, (const uint8_t *)"L");
-    if (ovl_diag_last_ltarg < 0) {
-        OLED_ShowString(8, 48, (const uint8_t *)"-");
-        OLED_ShowNumber(16, 48, (uint16_t)(-ovl_diag_last_ltarg), 4, 12);
+        OLED_ShowString(0, 36, (const uint8_t *)"E");
+        abs_val = (uint16_t)(ovl_diag_last_err >= 0 ? ovl_diag_last_err : -ovl_diag_last_err);
+        if (ovl_diag_last_err < 0) OLED_ShowString(8, 36, (const uint8_t *)"-");
+        OLED_ShowNumber(16, 36, abs_val, 4, 12);
+        OLED_ShowString(48, 36, (const uint8_t *)"C");
+        abs_val = (uint16_t)(ovl_diag_last_corr >= 0 ? ovl_diag_last_corr : -ovl_diag_last_corr);
+        if (ovl_diag_last_corr < 0) OLED_ShowString(56, 36, (const uint8_t *)"-");
+        OLED_ShowNumber(64, 36, abs_val, 4, 12);
     } else {
-        OLED_ShowNumber(16, 48, (uint16_t)ovl_diag_last_ltarg, 4, 12);
+        /* === 第2页: 目标速度 + 灰度8位 + 页码 === */
+        OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V2");
+
+        OLED_ShowString(0, 12, (const uint8_t *)"L");
+        if (ovl_diag_last_ltarg < 0) {
+            OLED_ShowString(8, 12, (const uint8_t *)"-");
+            OLED_ShowNumber(16, 12, (uint16_t)(-ovl_diag_last_ltarg), 4, 12);
+        } else {
+            OLED_ShowNumber(16, 12, (uint16_t)ovl_diag_last_ltarg, 4, 12);
+        }
+        OLED_ShowString(56, 12, (const uint8_t *)"R");
+        if (ovl_diag_last_rtarg < 0) {
+            OLED_ShowString(64, 12, (const uint8_t *)"-");
+            OLED_ShowNumber(72, 12, (uint16_t)(-ovl_diag_last_rtarg), 4, 12);
+        } else {
+            OLED_ShowNumber(72, 12, (uint16_t)ovl_diag_last_rtarg, 4, 12);
+        }
+        OLED_ShowString(100, 12, (const uint8_t *)"mm");
+
+        for (i = 0; i < 8; i++) {
+            OLED_ShowNumber(i * 16, 28, gray_line[i], 1, 12);
+        }
+
+        OLED_ShowString(0, 48, (const uint8_t *)"PG:");
+        OLED_ShowNumber(24, 48, ovl_page + 1U, 1, 12);
     }
-    OLED_ShowString(56, 48, (const uint8_t *)"R");
-    if (ovl_diag_last_rtarg < 0) {
-        OLED_ShowString(64, 48, (const uint8_t *)"-");
-        OLED_ShowNumber(72, 48, (uint16_t)(-ovl_diag_last_rtarg), 4, 12);
-    } else {
-        OLED_ShowNumber(72, 48, (uint16_t)ovl_diag_last_rtarg, 4, 12);
-    }
-    OLED_ShowString(100, 48, (const uint8_t *)"mm");
 
     OLED_Refresh_Gram();
 }
