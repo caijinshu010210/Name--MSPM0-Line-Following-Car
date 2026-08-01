@@ -69,6 +69,20 @@ volatile uint16_t oval_v2_straight_trim_stable_samples = 0U;
 volatile uint32_t oval_v2_straight_trim_entry_count   = 0U;
 volatile float    oval_v2_straight_trim_target        = 0.0f;
 
+/* V2直行前馈诊断 (只读, 不改变控制输出) */
+volatile uint16_t v2_diag_pos_drift_trim_lt  = 0U;  /* error≥15开始且trim<target */
+volatile uint16_t v2_diag_pos_drift_trim_eq  = 0U;  /* error≥15开始且trim≈target */
+volatile uint16_t v2_diag_neg_drift_trim_lt  = 0U;  /* error≤-15开始且trim<target */
+volatile uint16_t v2_diag_neg_drift_trim_eq  = 0U;  /* error≤-15开始且trim≈target */
+volatile uint16_t v2_diag_decay_by_error     = 0U;  /* |error|越限限开始衰减 */
+volatile uint16_t v2_diag_decay_by_dterm     = 0U;  /* |d_filtered|越限开始衰减 */
+volatile uint16_t v2_diag_decay_by_edge      = 0U;  /* X1/X2/X7/X8触发开始衰减 */
+volatile uint16_t v2_diag_decay_by_count     = 0U;  /* active_count越界开始衰减 */
+volatile uint16_t v2_diag_full_exit          = 0U;  /* trim衰减到0并清除active */
+volatile uint32_t v2_diag_cycles_at_target   = 0U;  /* trim_cmd≈target的累计周期 */
+volatile uint32_t v2_diag_cycles_below       = 0U;  /* trim_cmd<target的累计周期 */
+volatile uint8_t  v2_diag_phase              = 0U;  /* 0=等待确认 1=渐入 2=达到目标 3=渐出 4=完全退出 */
+
 volatile uint8_t gray_reacquire_cycles    = 0;
 volatile uint8_t gray_target_curve_state  = 0;
 
@@ -2324,6 +2338,73 @@ void Gray8_OvalTrack_V2(void)
             }
         }
         correction += straight_trim_cmd; /* 正correction=左轮快/右轮慢=右转修正 */
+
+        /* === 诊断统计 (只读, 不改变控制输出) === */
+        {
+            static int16_t diag_prev_err = 0;
+            static uint8_t diag_prev_trim_ok = 0U;
+            int16_t cur_err = error_x10;
+            int16_t abs_cur = (cur_err >= 0) ? cur_err : -cur_err;
+            int16_t abs_prev = (diag_prev_err >= 0) ? diag_prev_err : -diag_prev_err;
+            float target = oval_v2_straight_trim_target;
+            float cmd = straight_trim_cmd;
+
+            /* phase */
+            if (!straight_trim_active && straight_trim_stable_cnt > 0U)
+                v2_diag_phase = 0U; /* 等待确认 */
+            else if (straight_trim_active && cmd < target - 0.3f)
+                v2_diag_phase = 1U; /* 渐入 */
+            else if (straight_trim_active && cmd >= target - 0.3f)
+                v2_diag_phase = 2U; /* 达到目标 */
+            else if (!straight_trim_active && cmd > 0.3f)
+                v2_diag_phase = 3U; /* 渐出 */
+            else
+                v2_diag_phase = 4U; /* 完全退出 */
+
+            /* 周期计数 */
+            if (straight_trim_active && cmd >= target - 0.3f)
+                v2_diag_cycles_at_target++;
+            if (straight_trim_active && cmd < target - 0.3f)
+                v2_diag_cycles_below++;
+
+            /* 偏移边沿: |prev|≤5 → cur≥15 或 cur≤-15 */
+            if (abs_prev <= 5 && cur_err >= 15) {
+                if (cmd < target - 0.3f)
+                    v2_diag_pos_drift_trim_lt++;
+                else
+                    v2_diag_pos_drift_trim_eq++;
+            }
+            if (abs_prev <= 5 && cur_err <= -15) {
+                if (cmd < target - 0.3f)
+                    v2_diag_neg_drift_trim_lt++;
+                else
+                    v2_diag_neg_drift_trim_eq++;
+            }
+
+            /* 衰减边沿: 由 trim_ok=1 变为 trim_ok=0 */
+            if (diag_prev_trim_ok != 0U && trim_ok == 0U) {
+                if (abs_err > OVAL_V2_STRAIGHT_TRIM_MAX_ERROR_X10)
+                    v2_diag_decay_by_error++;
+                else if (abs_d > OVAL_V2_STRAIGHT_TRIM_MAX_D_TERM)
+                    v2_diag_decay_by_dterm++;
+                else if (edge_hit != 0U)
+                    v2_diag_decay_by_edge++;
+                else
+                    v2_diag_decay_by_count++;
+            }
+
+            /* 完全衰减到0: phase从渐出变为完全退出时计数 */
+            {
+                static uint8_t diag_prev_phase = 4U;
+                if (v2_diag_phase == 4U && diag_prev_phase != 4U) {
+                    v2_diag_full_exit++;
+                }
+                diag_prev_phase = v2_diag_phase;
+            }
+
+            diag_prev_err = cur_err;
+            diag_prev_trim_ok = trim_ok;
+        }
     }
 #endif
 

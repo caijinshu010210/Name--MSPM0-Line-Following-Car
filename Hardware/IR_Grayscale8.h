@@ -152,6 +152,20 @@ extern volatile float    oval_v2_straight_trim_cmd;
 extern volatile uint16_t oval_v2_straight_trim_stable_samples;
 extern volatile uint32_t oval_v2_straight_trim_entry_count; /* H题椭圆连续PD循迹 (V2连续插值) */
 
+/* V2直行前馈诊断 (只读, 不改变控制输出) */
+extern volatile uint16_t v2_diag_pos_drift_trim_lt;
+extern volatile uint16_t v2_diag_pos_drift_trim_eq;
+extern volatile uint16_t v2_diag_neg_drift_trim_lt;
+extern volatile uint16_t v2_diag_neg_drift_trim_eq;
+extern volatile uint16_t v2_diag_decay_by_error;
+extern volatile uint16_t v2_diag_decay_by_dterm;
+extern volatile uint16_t v2_diag_decay_by_edge;
+extern volatile uint16_t v2_diag_decay_by_count;
+extern volatile uint16_t v2_diag_full_exit;
+extern volatile uint32_t v2_diag_cycles_at_target;
+extern volatile uint32_t v2_diag_cycles_below;
+extern volatile uint8_t  v2_diag_phase;
+
 /* V2 OLED遥测 */
 extern volatile uint32_t oval_v2_run_ms;
 extern volatile uint8_t  oval_v2_running;
