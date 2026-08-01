@@ -2169,11 +2169,11 @@ void Gray8_OvalTrack_V2(void)
         float abs_x10_f = (float)((error_x10 >= 0) ? error_x10 : -error_x10);
         float kp_eff;
         if (abs_x10_f <= 20.0f) {
-            kp_eff = 4.37f;  /* 4.6×19/20, -5%柔化 */
+            kp_eff = 3.50f;  /* 降低小误差P, 减少直线纠偏 */
         } else if (abs_x10_f < 50.0f) {
-            kp_eff = 4.37f + (abs_x10_f - 20.0f) * (1.63f / 30.0f);
+            kp_eff = 3.50f + (abs_x10_f - 20.0f) * (3.00f / 30.0f);
         } else {
-            kp_eff = 6.0f;
+            kp_eff = 6.50f;  /* 弯道P略增 */
         }
         correction = kp_eff * ((float)error_x10 / 10.0f) + d_filtered;
     }
