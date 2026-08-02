@@ -24,6 +24,7 @@
 #include "IR_Grayscale8.h"
 #include "board.h"
 #include "control.h"
+#include "mpu6050.h"
 #include <math.h>
 
 /*==========================================================================
@@ -1738,24 +1739,24 @@ skip_center_catchup: ;
  *==========================================================================*/
 
 /*--- 模块1: 速度曲线 (base_cmd) ---*/
-#define OVL_SPEED_CENTER        245.0f  /* |e|=0 中心基速 mm/s */
-#define OVL_SPEED_ERR2          220.0f  /* |e|=2 速度 mm/s */
-#define OVL_SPEED_ERR4          188.0f  /* |e|=4 速度 mm/s */
-#define OVL_SPEED_ERR6          150.0f  /* |e|≥6 速度 mm/s */
+#define OVL_SPEED_CENTER        270.0f  /* |e|=0 中心基速 mm/s */
+#define OVL_SPEED_ERR2          240.0f  /* |e|=2 速度 mm/s */
+#define OVL_SPEED_ERR4          210.0f  /* |e|=4 速度 mm/s */
+#define OVL_SPEED_ERR6          170.0f  /* |e|≥6 速度 mm/s */
 #define OVL_SLEW_DOWN          15.0f   /* 降速限幅 mm/s/周期 */
-#define OVL_SLEW_UP             8.0f   /* 升速限幅 mm/s/周期 */
-#define OVL_LOST_SPEED         70.0f   /* 丢线低速 mm/s */
+#define OVL_SLEW_UP            10.0f   /* 升速限幅 mm/s/周期 */
+#define OVL_LOST_SPEED        100.0f   /* 丢线回搜速度 mm/s */
 #define OVL_LOST_CYCLES        40U     /* 丢线超时周期 (200ms) */
-#define OVL_EXTREME_BOOST      12.0f   /* 单X1/X8外轮增强 mm/s */
+#define OVL_EXTREME_BOOST      15.0f   /* 单X1/X8外轮增强 mm/s */
 #define OVL_MAX_CORRECTION     80.0f   /* correction总限幅 mm/s */
 
 /*--- 模块2: PD控制器 (correction = P + D) ---*/
 /* P增益曲线: kp_eff = f(|error_x10|) */
-#define OVL_KP_LE20             3.75f   /* |e|≤20 P增益 */
-#define OVL_KP_GE50             5.50f   /* |e|≥50 P增益 */
+#define OVL_KP_LE20             4.50f   /* |e|≤20 P增益 3.75-3.95-4.00-4.25-4.50*/
+#define OVL_KP_GE50             5.50f   /* |e|≥50 P增益 5.50-*/
 /* D增益曲线: kd_eff = f(|error_x10|) */
-#define OVL_KD_LE20             0.75f   /* |e|≤20 D增益 */
-#define OVL_KD_GE50             0.75f   /* |e|≥50 D增益 */
+#define OVL_KD_LE20             1.00f   /* |e|≤20 D增益 0.85-0.95-1.00*/
+#define OVL_KD_GE50             0.95f   /* |e|≥50 D增益 0.85-0.95*/
 /* 方向补偿: 左转纠偏(correction<0)过强, 降低P并增强D */
 #define OVL_KP_LEFT_SCALE       1.00f   /* 左转P缩放 (1.0=关闭方向补偿) */
 #define OVL_KD_LEFT_SCALE       1.00f   /* 左转D缩放 (1.0=关闭方向补偿) */
@@ -1775,7 +1776,7 @@ skip_center_catchup: ;
 #define OVL_CRUISE_CONFIRM     12U      /* 确认周期数 */
 
 /*--- 模块4: 机械补偿 ---*/
-#define OVL_TRIM_STATIC        7.9f    /* 静态trim mm/s (左偏修正) */
+#define OVL_TRIM_STATIC        11.35f    /* 静态trim mm/s (260mm/s推算) */
 #define OVL_TRIM_ENABLE         0       /* 自学习trim: 0=关闭 1=启用 */
 #define OVL_TRIM_ALPHA_DEN     128      /* 学习率分母 → τ≈640ms */
 #define OVL_TRIM_MAX           20.0f    /* trim上限 mm/s */
@@ -1784,9 +1785,26 @@ skip_center_catchup: ;
 /*--- 模块5: 诊断/OLED (可选) ---*/
 /* 由show.c中的ovl_offline_show()处理, 参数在show.c */
 
+/*--- 模块7: 弯道陀螺仪辅助 (MPU6050 yaw rate主导弯道控制) ---*/
+#define OVL_CURVE_GYRO_ENABLE    1      /* 0=关闭 1=启用 */
+#define OVL_CURVE_ENTER_THRESH  35.0f   /* 进入弯道阈值 °/s (需高于摆动yaw) */
+#define OVL_CURVE_EXIT_THRESH   15.0f   /* 退出弯道阈值 °/s (滞回) */
+#define OVL_CURVE_ENTER_CYCLES   5U     /* 进入确认周期数 (防抖) */
+#define OVL_CURVE_EXIT_CYCLES    8U     /* 退出确认周期数 (防抖) */
+#define OVL_CURVE_PD_SCALE       0.30f  /* 弯道PD增益缩放 (保留微调) */
+/* 弯道查表: yaw_rate→左右轮速度 mm/s (起点=进入阈值) */
+#define OVL_CURVE_YAW35_L      200.0f   /* 35°/s 左轮 */
+#define OVL_CURVE_YAW35_R      160.0f   /* 35°/s 右轮 */
+#define OVL_CURVE_YAW45_L      190.0f   /* 45°/s 左轮 */
+#define OVL_CURVE_YAW45_R      140.0f   /* 45°/s 右轮 */
+#define OVL_CURVE_YAW60_L      180.0f   /* 60°/s 左轮 */
+#define OVL_CURVE_YAW60_R      120.0f   /* 60°/s 右轮 */
+#define OVL_CURVE_YAW80_L      170.0f   /* 80°/s 左轮 */
+#define OVL_CURVE_YAW80_R      100.0f   /* 80°/s 右轮 */
+
 /*--- 模块6: 调试工具 ---*/
 #define OVL_WHITE_PAPER_TEST    0       /* 0=关闭 1=白纸测试 */
-#define OVL_WHITE_TEST_SPEED  255.0f    /* 白纸测试速度 mm/s */
+#define OVL_WHITE_TEST_SPEED  270.0f    /* 白纸测试速度 mm/s */
 
 /* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测, 备用) */
 static float OvalV2_GetStraightTrim(float base_cmd)
@@ -1802,7 +1820,8 @@ static float OvalV2_GetStraightTrim(float base_cmd)
     else if (base_cmd < 260.0f)
         return 8.00f + (base_cmd - 240.0f) * (10.39f - 8.00f) / (260.0f - 240.0f);
     else
-        return 10.39f;
+//        return 10.39f;
+        return 11.35f;
 }
 
 /*==========================================================================
@@ -2042,11 +2061,13 @@ void Gray8_OvalTrack_V2(void)
     if (Flag_Stop == 0U) {
         float spd = OVL_WHITE_TEST_SPEED;
         float trim = OvalV2_GetStraightTrim(spd);
-        float left_spd  = (spd - trim) * 0.001f;  /* 左轮减trim修正左偏 */
+ //       float left_spd  = (spd - trim) * 0.001f;  /* 左轮减trim修正左偏 */
+        float left_spd  = (spd + trim) * 0.001f;    //左偏含义是右轮转速大于左轮而出现向左偏
         float right_spd = spd * 0.001f;
         MotorA.Target_Encoder = left_spd;
         MotorB.Target_Encoder = right_spd;
-        gray_track_left_cmd   = spd - trim;
+ //       gray_track_left_cmd   = spd - trim;
+        gray_track_left_cmd   = spd + trim;
         gray_track_right_cmd  = spd;
         gray_track_correction = 0.0f;
         gray_dynamic_base_speed = spd;
@@ -2429,6 +2450,76 @@ void Gray8_OvalTrack_V2(void)
         }
     }
 
+#if OVL_CURVE_GYRO_ENABLE
+    /* 模块7: 陀螺仪主导弯道控制 — 状态机+查表 */
+    {
+        static uint8_t  curve_state = 0U;   /* 0=STRAIGHT, 1=CURVE */
+        static uint8_t  enter_cnt   = 0U;
+        static uint8_t  exit_cnt    = 0U;
+        float yaw_abs = (mpu_diag_gyro_z_dps >= 0.0f) ?
+            mpu_diag_gyro_z_dps : -mpu_diag_gyro_z_dps;
+
+        /* 状态机: STRAIGHT↔CURVE 防抖切换 */
+        if (curve_state == 0U) {
+            /* 直线模式: 等待进入弯道 */
+            if (yaw_abs > OVL_CURVE_ENTER_THRESH) {
+                enter_cnt++;
+                if (enter_cnt >= OVL_CURVE_ENTER_CYCLES) {
+                    curve_state = 1U;
+                    enter_cnt = 0U;
+                }
+            } else {
+                enter_cnt = 0U;
+            }
+        } else {
+            /* 弯道模式: 等待退出弯道 */
+            if (yaw_abs < OVL_CURVE_EXIT_THRESH) {
+                exit_cnt++;
+                if (exit_cnt >= OVL_CURVE_EXIT_CYCLES) {
+                    curve_state = 0U;
+                    exit_cnt = 0U;
+                }
+            } else {
+                exit_cnt = 0U;
+            }
+        }
+
+        if (curve_state != 0U) {
+            /* === 弯道模式: 陀螺仪查表主导 === */
+            float target_l, target_r;
+            if (yaw_abs < 35.0f) {
+                target_l = OVL_CURVE_YAW35_L;
+                target_r = OVL_CURVE_YAW35_R;
+            } else if (yaw_abs < 45.0f) {
+                float t = (yaw_abs - 35.0f) / 10.0f;
+                target_l = OVL_CURVE_YAW35_L + t * (OVL_CURVE_YAW45_L - OVL_CURVE_YAW35_L);
+                target_r = OVL_CURVE_YAW35_R + t * (OVL_CURVE_YAW45_R - OVL_CURVE_YAW35_R);
+            } else if (yaw_abs < 60.0f) {
+                float t = (yaw_abs - 45.0f) / 15.0f;
+                target_l = OVL_CURVE_YAW45_L + t * (OVL_CURVE_YAW60_L - OVL_CURVE_YAW45_L);
+                target_r = OVL_CURVE_YAW45_R + t * (OVL_CURVE_YAW60_R - OVL_CURVE_YAW45_R);
+            } else if (yaw_abs < 80.0f) {
+                float t = (yaw_abs - 60.0f) / 20.0f;
+                target_l = OVL_CURVE_YAW60_L + t * (OVL_CURVE_YAW80_L - OVL_CURVE_YAW60_L);
+                target_r = OVL_CURVE_YAW60_R + t * (OVL_CURVE_YAW80_R - OVL_CURVE_YAW60_R);
+            } else {
+                target_l = OVL_CURVE_YAW80_L;
+                target_r = OVL_CURVE_YAW80_R;
+            }
+            /* 弯道PD微调 (增益缩放) */
+            correction *= OVL_CURVE_PD_SCALE;
+            /* 覆盖base_cmd并设置左右轮 */
+            left_target  = target_l + correction;
+            right_target = target_r - correction;
+            if (left_target  < 0.0f) left_target  = 0.0f;
+            if (right_target < 0.0f) right_target = 0.0f;
+            /* 跳过后续直线速度曲线和左右轮计算 */
+            goto ovl_motor_output;
+        }
+        /* 直线模式: 正常PD+速度曲线 (fall through) */
+    }
+#endif
+
     /*--- 左右轮目标 ---*/
     left_target  = base_cmd + correction;
     right_target = base_cmd - correction;
@@ -2474,6 +2565,7 @@ void Gray8_OvalTrack_V2(void)
         }
     }
 
+ovl_motor_output:
     /* 电机赋值 */
     MotorA.Target_Encoder = left_target  * 0.001f;
     MotorB.Target_Encoder = right_target * 0.001f;
