@@ -1729,6 +1729,7 @@ skip_center_catchup: ;
 
 #define OVAL_LOST_SPEED     70.0f   /* 丢线低速 mm/s */
 #define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
+#define OVAL_LOST_CORRECTION 45.0f  /* 丢线时最大正向纠偏 mm/s, 防止单轮 */
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
 #define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
 #define OVAL_BAND_UPGRADE_SAMPLES  6U  /* 30ms/5ms, 逐级升档确认 */
@@ -2278,15 +2279,6 @@ void Gray8_OvalTrack_V2(void)
     }
 #endif
 
-    if (correction >  OVAL_MAX_CORRECTION) {
-        stat_clip++;
-        correction =  OVAL_MAX_CORRECTION;
-    }
-    if (correction < -OVAL_MAX_CORRECTION) {
-        stat_clip++;
-        correction = -OVAL_MAX_CORRECTION;
-    }
-
     /*--- 圈内统计 (仅有效样本) ---*/
     if (active_count > 0U) {
         float line_err = (float)error_x10 / 10.0f;
@@ -2318,8 +2310,8 @@ void Gray8_OvalTrack_V2(void)
     {
         float base_desired;
         if (active_count == 0U) {
-            base_desired = OVAL_LOST_SPEED;
-            base_cmd     = 0.0f;
+            /* 短时丢线: 使用丢线基速, 不清零 */
+            base_cmd = OVAL_LOST_SPEED;
         } else {
             int16_t abs_x10 = (error_x10 >= 0) ? error_x10 : (int16_t)(-error_x10);
             float abs_err = (float)abs_x10 / 10.0f;
@@ -2418,6 +2410,20 @@ void Gray8_OvalTrack_V2(void)
         correction += straight_trim_cmd; /* 正correction=左轮快/右轮慢=右转修正 */
     }
 #endif
+
+    /* 最终总限幅: 在所有trim之后, 每周期最多计一次stat_clip */
+    if (correction > OVAL_MAX_CORRECTION) {
+        correction = OVAL_MAX_CORRECTION;
+        stat_clip++;
+    } else if (correction < -OVAL_MAX_CORRECTION) {
+        correction = -OVAL_MAX_CORRECTION;
+        stat_clip++;
+    }
+
+    /* 丢线专用上限: 防止右轮被压成零 */
+    if (active_count == 0U && correction > OVAL_LOST_CORRECTION) {
+        correction = OVAL_LOST_CORRECTION;
+    }
 
     /* OLED低频刷新: 每40样本(~200ms), 仅Flag_Stop=0时更新 */
     if (Flag_Stop == 0U && (v2_call_cnt & 0x3FU) == 0U && stat_samples > 0U) {
