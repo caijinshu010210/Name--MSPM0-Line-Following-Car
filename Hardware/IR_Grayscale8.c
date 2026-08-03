@@ -1739,21 +1739,21 @@ skip_center_catchup: ;
  *==========================================================================*/
 
 /*--- 模块1: 速度曲线 (base_cmd) ---*/
-#define OVL_SPEED_CENTER        270.0f  /* |e|=0 中心基速 mm/s */
-#define OVL_SPEED_ERR2          240.0f  /* |e|=2 速度 mm/s */
-#define OVL_SPEED_ERR4          210.0f  /* |e|=4 速度 mm/s */
-#define OVL_SPEED_ERR6          170.0f  /* |e|≥6 速度 mm/s */
+#define OVL_SPEED_CENTER        300.0f  /* |e|=0 中心基速 mm/s */
+#define OVL_SPEED_ERR2          270.0f  /* |e|=2 速度 mm/s */
+#define OVL_SPEED_ERR4          240.0f  /* |e|=4 速度 mm/s */
+#define OVL_SPEED_ERR6          200.0f  /* |e|≥6 速度 mm/s */
 #define OVL_SLEW_DOWN          15.0f   /* 降速限幅 mm/s/周期 */
 #define OVL_SLEW_UP            10.0f   /* 升速限幅 mm/s/周期 */
-#define OVL_LOST_SPEED        100.0f   /* 丢线回搜速度 mm/s */
+#define OVL_LOST_SPEED        130.0f   /* 丢线回搜速度 mm/s */
 #define OVL_LOST_CYCLES        100U    /* 丢线超时周期 (500ms) */
-#define OVL_EXTREME_BOOST      15.0f   /* 单X1/X8外轮增强 mm/s */
+#define OVL_EXTREME_BOOST      20.0f   /* 单X1/X8外轮增强 mm/s */
 #define OVL_MAX_CORRECTION     80.0f   /* correction总限幅 mm/s */
 
 /*--- 模块2: PD控制器 (correction = P + D) ---*/
 /* P增益曲线: kp_eff = f(|error_x10|) */
-#define OVL_KP_LE20             1.80f   /* |e|≤20 P增益 3.75-3.95-4.00-4.25-4.50*/
-#define OVL_KP_GE50             3.885f   /* |e|≥50 P增益 5.50-*/
+#define OVL_KP_LE20             1.80f   /* |e|≤20 P增益 3.75-3.95-4.00-4.25-4.50-1.80*/
+#define OVL_KP_GE50             3.8884f   /* |e|≥50 P增益 5.50-3.885*/
 /* D增益曲线: kd_eff = f(|error_x10|) */
 #define OVL_KD_LE20             1.00f   /* |e|≤20 D增益 0.85-0.95-1.00*/
 #define OVL_KD_GE50             0.95f   /* |e|≥50 D增益 0.85-0.95*/
@@ -1777,30 +1777,30 @@ skip_center_catchup: ;
 
 /*--- 模块4: 机械补偿 ---*/
 #define OVL_TRIM_STATIC        11.35f    /* 静态trim mm/s (260mm/s推算) */
-#define OVL_TRIM_ENABLE         0       /* 自学习trim: 0=关闭 1=启用 */
-#define OVL_TRIM_ALPHA_DEN     128      /* 学习率分母 → τ≈640ms */
-#define OVL_TRIM_MAX           20.0f    /* trim上限 mm/s */
+#define OVL_TRIM_ENABLE         1       /* 自学习trim: 0=关闭 1=启用 */
+#define OVL_TRIM_ALPHA_DEN     125      /* 学习率分母 → τ≈640ms    128*/
+#define OVL_TRIM_MAX           18.0f    /* trim上限 mm/s */
 #define OVL_TRIM_LEARN_THRESH  10       /* 学习误差门限 |e|≤N */
 
 /*--- 模块5: 诊断/OLED (可选) ---*/
 /* 由show.c中的ovl_offline_show()处理, 参数在show.c */
 
 /*--- 模块7: 弯道陀螺仪辅助 (MPU6050 yaw rate主导弯道控制) ---*/
-#define OVL_CURVE_GYRO_ENABLE    0      /* 0=关闭 1=启用 */
+#define OVL_CURVE_GYRO_ENABLE    1      /* 0=关闭 1=启用 */
 #define OVL_CURVE_ENTER_THRESH  30.0f   /* 进入弯道阈值 °/s */
-#define OVL_CURVE_EXIT_THRESH   20.0f   /* 退出弯道阈值 °/s */
+#define OVL_CURVE_EXIT_THRESH   25.0f   /* 退出弯道阈值 °/s */
 #define OVL_CURVE_ENTER_CYCLES   3U     /* 进入确认周期数 */
-#define OVL_CURVE_EXIT_CYCLES    2U     /* 退出确认周期数 */
+#define OVL_CURVE_EXIT_CYCLES    4U     /* 退出确认周期数 */
 #define OVL_CURVE_PD_SCALE       0.30f  /* 弯道PD增益缩放 (保留微调) */
 /* 弯道查表: yaw_rate→左右轮速度 mm/s (起点=进入阈值) */
-#define OVL_CURVE_YAW35_L      205.0f   /* 35°/s 左轮 */
-#define OVL_CURVE_YAW35_R      155.0f   /* 35°/s 右轮 */
-#define OVL_CURVE_YAW45_L      195.0f   /* 45°/s 左轮 */
-#define OVL_CURVE_YAW45_R      135.0f   /* 45°/s 右轮 */
-#define OVL_CURVE_YAW60_L      185.0f   /* 60°/s 左轮 */
-#define OVL_CURVE_YAW60_R      115.0f   /* 60°/s 右轮 */
-#define OVL_CURVE_YAW80_L      175.0f   /* 80°/s 左轮 */
-#define OVL_CURVE_YAW80_R       95.0f   /* 80°/s 右轮 */
+#define OVL_CURVE_YAW35_L      215.0f   /* 35°/s 左轮 */
+#define OVL_CURVE_YAW35_R      165.0f   /* 35°/s 右轮 */
+#define OVL_CURVE_YAW45_L      205.0f   /* 45°/s 左轮 */
+#define OVL_CURVE_YAW45_R      145.0f   /* 45°/s 右轮 */
+#define OVL_CURVE_YAW60_L      195.0f   /* 60°/s 左轮 */
+#define OVL_CURVE_YAW60_R      125.0f   /* 60°/s 右轮 */
+#define OVL_CURVE_YAW80_L      185.0f   /* 80°/s 左轮 */
+#define OVL_CURVE_YAW80_R      105.0f   /* 80°/s 右轮 */
 
 /*--- 模块8: 圈数计数 (弯道退出次数→自动停车) ---*/
 #define OVL_LAP_ENABLE          1       /* 0=关闭 1=启用 */
@@ -2053,6 +2053,7 @@ void Gray8_OvalTrack_V2(void)
     static uint8_t dterm_inited = 0U;
     static uint32_t prev_sample_seq = 0U;
     static uint16_t lost_cycles = 0U;
+    static uint8_t  recovery_cnt = 0U;   /* 丢线恢复期倒计时 */
     static int16_t  last_valid_error = 0;  /* 丢线前最后有效误差 */
     static uint8_t  v2_was_stopped = 1U;
     static uint32_t v2_call_cnt    = 0U;
@@ -2472,16 +2473,18 @@ void Gray8_OvalTrack_V2(void)
         static uint8_t  curve_state = 0U;   /* 0=STRAIGHT, 1=CURVE */
         static uint8_t  enter_cnt   = 0U;
         static uint8_t  exit_cnt    = 0U;
+        static uint16_t cooldown_cnt = 0U;  /* 弯道退出冷却期 */
         static float    curve_yaw_deg = 0.0f; /* 弯道累计偏转角 */
         static uint8_t  line_seen_cnt = 0U;   /* 压线确认计数 */
         float yaw_abs = (mpu_diag_gyro_z_dps >= 0.0f) ?
             mpu_diag_gyro_z_dps : -mpu_diag_gyro_z_dps;
 
         /* 状态机: STRAIGHT↔CURVE 防抖切换 */
+        if (cooldown_cnt > 0U) cooldown_cnt--;
         if (curve_state == 0U) {
-            /* 直线模式: 等待进入弯道 */
+            /* 直线模式: 等待进入弯道 (冷却期内不进入) */
             /* uint8_t edge_hit = (gray_line[0] | gray_line[7]); */
-            if (yaw_abs > OVL_CURVE_ENTER_THRESH /* || edge_hit != 0U */) {
+            if (yaw_abs > OVL_CURVE_ENTER_THRESH && cooldown_cnt == 0U /* || edge_hit != 0U */) {
                 enter_cnt++;
                 if (enter_cnt >= OVL_CURVE_ENTER_CYCLES) {
                     curve_state = 1U;
@@ -2522,6 +2525,7 @@ void Gray8_OvalTrack_V2(void)
 #if OVL_LAP_ENABLE
         /* 圈数计数: 弯道退出时+1, 达标后自动停车 */
         if (curve_state == 0U && prev_curve_state != 0U) {
+            cooldown_cnt = 1400U;  /* 弯道退出冷却1400周期(7s)防重复计数 */
             ovl_lap_curve_cnt++;
             if (ovl_lap_curve_cnt >= OVL_LAP_CURVES) {
                 Flag_Stop = 1U;  /* 完成一圈, 触发停车 */
@@ -2572,12 +2576,15 @@ void Gray8_OvalTrack_V2(void)
     if (left_target  < 0.0f) left_target  = 0.0f;
     if (right_target < 0.0f) right_target = 0.0f;
 
-    /* 极限单边外轮增强 */
-    if (active_count == 1U) {
-        if (gray_line[7] != 0U) {
-            left_target += OVL_EXTREME_BOOST;
-        } else if (gray_line[0] != 0U) {
-            right_target += OVL_EXTREME_BOOST;
+    /* 极限单边外轮增强 (仅大误差弯道时启用, 防止直线摆动触发) */
+    {
+        int16_t abs_e = (error_x10 >= 0) ? error_x10 : -error_x10;
+        if (active_count == 1U && abs_e > 30) {
+            if (gray_line[7] != 0U) {
+                left_target += OVL_EXTREME_BOOST;
+            } else if (gray_line[0] != 0U) {
+                right_target += OVL_EXTREME_BOOST;
+            }
         }
     }
 
