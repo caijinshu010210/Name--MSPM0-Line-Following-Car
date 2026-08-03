@@ -2007,7 +2007,7 @@ volatile uint16_t oval_v2_disp_lost  = 0U;
 volatile uint16_t oval_v2_disp_clip  = 0U;
 
 /* V2圈数计数 */
-volatile uint8_t  ovl_ovl_lap_curve_cnt = 0U;
+volatile uint8_t  ovl_lap_curve_cnt = 0U;
 
 /* V2离线诊断快照 */
 volatile uint8_t  ovl_diag_valid      = 0U;
