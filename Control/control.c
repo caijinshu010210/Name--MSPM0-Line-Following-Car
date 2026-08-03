@@ -375,10 +375,9 @@ void TIMER_0_INST_IRQHandler(void) {
             if (Run_Mode == 0) {
                 Get_RC();               // APP遥控模式
             } else if (Run_Mode == 2) {
-                Gray8_OvalTrack_V2();      // V2连续插值; 切回V1改为Gray8_OvalTrack()
+                Gray8_OvalTrack_V2();      // OVL模式: V2连续插值
             } else if (Run_Mode == 1) {
-                corner_event_count_before = gray_corner_diag_event_count;
-                Gray8_LineTrack();      // 八路灰度循迹 (替代旧 IRDM_line_inspection)
+                Gray8_OvalTrack_V2();      // IRF模式: V2连续插值 (替代直角弯)
 
                 /* 角点锁存: 灰度层已确认, 本周期原子进入ADVANCE。
                  * MPU条件延迟到ADVANCE完成、真正需要yaw时才检查。 */

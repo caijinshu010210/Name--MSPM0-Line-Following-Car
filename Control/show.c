@@ -187,8 +187,8 @@ void ovl_offline_show(void) {
 
     memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
 
-    /* 第1行: OVL + 状态 */
-    OLED_ShowString(0, 0, (const uint8_t *)"OVL");
+    /* 第1行: 模式 + 状态 */
+    OLED_ShowString(0, 0, (Run_Mode == 2) ? (const uint8_t *)"OVL" : (const uint8_t *)"IRF");
     if (Flag_Stop) {
         OLED_ShowString(40, 0, (const uint8_t *)"STP");
     } else if (gray_line_lost) {
