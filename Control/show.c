@@ -171,50 +171,140 @@ void DataScope(void) {
 }
 
 /*
- * OVL显示界面 (Run_Mode==2时始终调用)
- * 显示: 计时器 + 状态 + 圈数进度
- * 计时器: 按键启动后计时, 停车时停止, 丢线期间继续计时
+ * OVL离线诊断页面 (停车后显示, 最多6页自动翻页)
+ * 前提: 仅在Run_Mode==2、Flag_Stop!=0、ovl_diag_valid!=0时调用
+ *       此时5ms循迹已停止, 不存在与控制路径的竞争
+ * 翻页: 基于timer0_irq_entry_count (200Hz), 每3秒切换
+ * 页0-1: 偏移统计 / 目标速度+灰度
+ * 页2-5: 事件历史 (每页2条, 最新优先)
  */
-extern volatile uint32_t timer0_irq_entry_count;
-extern volatile uint8_t  ovl_lap_curve_cnt;  /* 已完成弯道数 */
+extern volatile uint32_t timer0_irq_entry_count; /* control.c, 200Hz ISR入口计数 */
+
+#define OVL_PAGE_TICKS 600U  /* 200Hz × 3s = 600 ticks */
+#define OVL_BASE_PAGES 2U    /* 固定基础页数 */
+
+/* 显示单条事件 (行0或行1, 每条占24像素高) */
+static void ovl_show_event(uint8_t y_base, const OvlDiagEvent *ep) {
+    uint16_t abs_e, abs_c;
+    uint8_t bit;
+    /* 顺序号 + 方向 */
+    OLED_ShowNumber(0, y_base, ep->seq, 4, 12);
+    OLED_ShowString(30, y_base, ep->dir ? (const uint8_t *)"P" : (const uint8_t *)"N");
+    /* error */
+    abs_e = (uint16_t)(ep->error >= 0 ? ep->error : -ep->error);
+    if (ep->error < 0) OLED_ShowString(40, y_base, (const uint8_t *)"-");
+    OLED_ShowNumber(48, y_base, abs_e, 4, 12);
+    /* correction */
+    abs_c = (uint16_t)(ep->corr >= 0 ? ep->corr : -ep->corr);
+    if (ep->corr < 0) OLED_ShowString(80, y_base, (const uint8_t *)"-");
+    OLED_ShowNumber(88, y_base, abs_c, 4, 12);
+    /* 灰度8位 (第二行) */
+    for (bit = 0; bit < 8; bit++) {
+        OLED_ShowNumber(bit * 8, y_base + 12, (ep->gray8 >> bit) & 1U, 1, 12);
+    }
+    /* L/R目标速度 */
+    OLED_ShowString(66, y_base + 12, (const uint8_t *)"L");
+    OLED_ShowNumber(74, y_base + 12, (uint16_t)(ep->ltarg >= 0 ? ep->ltarg : -ep->ltarg), 3, 12);
+    OLED_ShowString(96, y_base + 12, (const uint8_t *)"R");
+    OLED_ShowNumber(104, y_base + 12, (uint16_t)(ep->rtarg >= 0 ? ep->rtarg : -ep->rtarg), 3, 12);
+}
 
 void ovl_offline_show(void) {
-    uint32_t ms = oval_v2_run_ms;
-    uint32_t sec = ms / 1000U;
-    uint8_t  min = (uint8_t)(sec / 60U);
-    uint8_t  s   = (uint8_t)(sec % 60U);
-    uint8_t  cs  = (uint8_t)((ms % 1000U) / 10U);
+    static uint8_t  ovl_page = 0U;
+    static uint8_t  ovl_prev_valid = 0U;
+    static uint32_t ovl_page_prev_cnt = 0U;
+    uint16_t abs_val;
+    uint8_t total_pages;
+    uint8_t evt_pages;
+
+    /* 新一轮停车: 重置翻页状态 */
+    if (ovl_prev_valid == 0U && ovl_diag_valid != 0U) {
+        ovl_page = 0U;
+        ovl_page_prev_cnt = timer0_irq_entry_count;
+    }
+    ovl_prev_valid = ovl_diag_valid;
+
+    /* 计算总页数: 基础2页 + 事件页 (每页2条) */
+    evt_pages = (ovl_evt_count + 1U) / 2U;
+    if (evt_pages > 4U) evt_pages = 4U;
+    total_pages = OVL_BASE_PAGES + evt_pages;
+
+    /* 自动翻页 */
+    {
+        uint32_t elapsed = timer0_irq_entry_count - ovl_page_prev_cnt;
+        if (elapsed >= OVL_PAGE_TICKS) {
+            ovl_page++;
+            if (ovl_page >= total_pages) ovl_page = 0U;
+            ovl_page_prev_cnt = timer0_irq_entry_count;
+        }
+    }
 
     memset(OLED_GRAM, 0, 128 * 8 * sizeof(uint8_t));
 
-    /* 第1行: OVL + 状态 */
-    OLED_ShowString(0, 0, (const uint8_t *)"OVL");
-    if (Flag_Stop) {
-        OLED_ShowString(40, 0, (const uint8_t *)"STP");
-    } else if (gray_line_lost) {
-        OLED_ShowString(40, 0, (const uint8_t *)"LOST");
+    if (ovl_page == 0U) {
+        /* === 第1页: 标题 + 偏移统计 + error/correction === */
+        OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V1");
+        OLED_ShowString(0, 12, (const uint8_t *)"SNAP:");
+        OLED_ShowString(42, 12, ovl_diag_valid ? (const uint8_t *)"OK" : (const uint8_t *)"--");
+        OLED_ShowString(0, 24, (const uint8_t *)"+");
+        OLED_ShowNumber(8, 24, ovl_diag_pos_count, 5, 12);
+        OLED_ShowString(56, 24, (const uint8_t *)"-");
+        OLED_ShowNumber(64, 24, ovl_diag_neg_count, 5, 12);
+        OLED_ShowString(0, 36, (const uint8_t *)"E");
+        abs_val = (uint16_t)(ovl_diag_last_err >= 0 ? ovl_diag_last_err : -ovl_diag_last_err);
+        if (ovl_diag_last_err < 0) OLED_ShowString(8, 36, (const uint8_t *)"-");
+        OLED_ShowNumber(16, 36, abs_val, 4, 12);
+        OLED_ShowString(48, 36, (const uint8_t *)"C");
+        abs_val = (uint16_t)(ovl_diag_last_corr >= 0 ? ovl_diag_last_corr : -ovl_diag_last_corr);
+        if (ovl_diag_last_corr < 0) OLED_ShowString(56, 36, (const uint8_t *)"-");
+        OLED_ShowNumber(64, 36, abs_val, 4, 12);
+    } else if (ovl_page == 1U) {
+        /* === 第2页: 目标速度 + 灰度8位 + 页码 === */
+        uint8_t i;
+        OLED_ShowString(0, 0, (const uint8_t *)"OVL OFFLINE V2");
+        OLED_ShowString(0, 12, (const uint8_t *)"L");
+        if (ovl_diag_last_ltarg < 0) {
+            OLED_ShowString(8, 12, (const uint8_t *)"-");
+            OLED_ShowNumber(16, 12, (uint16_t)(-ovl_diag_last_ltarg), 4, 12);
+        } else {
+            OLED_ShowNumber(16, 12, (uint16_t)ovl_diag_last_ltarg, 4, 12);
+        }
+        OLED_ShowString(56, 12, (const uint8_t *)"R");
+        if (ovl_diag_last_rtarg < 0) {
+            OLED_ShowString(64, 12, (const uint8_t *)"-");
+            OLED_ShowNumber(72, 12, (uint16_t)(-ovl_diag_last_rtarg), 4, 12);
+        } else {
+            OLED_ShowNumber(72, 12, (uint16_t)ovl_diag_last_rtarg, 4, 12);
+        }
+        OLED_ShowString(100, 12, (const uint8_t *)"mm");
+        for (i = 0; i < 8; i++) {
+            OLED_ShowNumber(i * 16, 28, gray_line[i], 1, 12);
+        }
+        OLED_ShowString(0, 48, (const uint8_t *)"PG:");
+        OLED_ShowNumber(24, 48, ovl_page + 1U, 1, 12);
     } else {
-        OLED_ShowString(40, 0, (const uint8_t *)"RUN");
+        /* === 第3-6页: 事件历史 (每页2条, 最新优先) === */
+        uint8_t evt_page_idx = ovl_page - OVL_BASE_PAGES; /* 0-based事件页索引 */
+        uint8_t newest_idx;  /* 最新事件在buf中的索引 */
+        uint8_t slot;
+        OLED_ShowString(0, 0, (const uint8_t *)"EVT");
+        OLED_ShowNumber(24, 0, ovl_page + 1U, 1, 12);
+        OLED_ShowString(0, 48, (const uint8_t *)"PG:");
+        OLED_ShowNumber(24, 48, ovl_page + 1U, 1, 12);
+
+        /* 最新事件索引: (wpos - 1) & 0x07 */
+        newest_idx = (ovl_evt_wpos + OVL_EVT_BUF_CAP - 1U) & 0x07U;
+
+        for (slot = 0; slot < 2; slot++) {
+            uint8_t age = evt_page_idx * 2U + slot; /* 0=最新, 1=次新, ... */
+            if (age < ovl_evt_count) {
+                uint8_t idx = (newest_idx + OVL_EVT_BUF_CAP - age) & 0x07U;
+                ovl_show_event(slot == 0U ? 12U : 36U, &ovl_evt_buf[idx]);
+            } else {
+                OLED_ShowString(0, slot == 0U ? 12U : 36U, (const uint8_t *)"--");
+            }
+        }
     }
-
-    /* 第2行: 计时器 (大字) */
-    OLED_ShowNumber(0, 16, min, 2, 16);
-    OLED_ShowString(20, 16, (const uint8_t *)":");
-    OLED_ShowNumber(28, 16, s, 2, 16);
-    OLED_ShowString(48, 16, (const uint8_t *)".");
-    OLED_ShowNumber(56, 16, cs, 2, 16);
-
-    /* 第3行: 弯道计数 / 圈进度 */
-    OLED_ShowString(0, 40, (const uint8_t *)"CURVES:");
-    OLED_ShowNumber(50, 40, ovl_lap_curve_cnt, 2, 12);
-    OLED_ShowString(66, 40, (const uint8_t *)"/");
-    OLED_ShowNumber(74, 40, OVL_LAP_CURVES, 1, 12);
-
-    /* 第4行: 电压 */
-    OLED_ShowString(0, 52, (const uint8_t *)"V");
-    OLED_ShowNumber(10, 52, (int)Voltage, 2, 12);
-    OLED_ShowString(26, 52, (const uint8_t *)".");
-    OLED_ShowNumber(34, 52, (u16)(Voltage * 10) % 10, 1, 12);
 
     OLED_Refresh_Gram();
 }

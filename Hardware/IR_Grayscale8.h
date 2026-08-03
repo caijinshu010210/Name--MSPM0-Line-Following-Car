@@ -145,7 +145,6 @@ extern volatile TrackSensorFrame sensor_frame;
 void Gray8_Init(void);
 void Gray8_ReadAll(uint8_t result[8]);
 void Gray8_LineTrack(void);
-void Gray8_OvalTrack(void);   /* H题椭圆连续PD循迹 (V1四档状态机) */
 void Gray8_OvalTrack_V2(void); /* H题椭圆连续PD循迹 (V2连续插值) */
 
 /* V2 OLED遥测 */
@@ -188,9 +187,5 @@ extern OvlDiagEvent ovl_evt_buf[OVL_EVT_BUF_CAP];
 extern volatile uint8_t  ovl_evt_count;   /* 有效记录数 (0~8) */
 extern volatile uint8_t  ovl_evt_wpos;    /* 下一次写入位置 */
 extern volatile uint16_t ovl_evt_seq;     /* 事件顺序号 */
-
-/* 圈数计数 */
-#define OVL_LAP_CURVES 2U
-extern volatile uint8_t  ovl_lap_curve_cnt; /* 已完成弯道数 */
 
 #endif
