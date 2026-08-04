@@ -1750,7 +1750,7 @@ skip_center_catchup: ;
 #define OVL_SPEED_ERR6_OVL      200.0f  /* OVL |e|≥6 */
 #define OVL_SLEW_DOWN          15.0f   /* 降速限幅 mm/s/周期 */
 #define OVL_SLEW_UP            10.0f   /* 升速限幅 mm/s/周期 */
-#define OVL_LOST_SPEED_IRF    100.0f   /* IRF丢线回搜速度 mm/s */
+#define OVL_LOST_SPEED_IRF    130.0f   /* IRF丢线回搜速度 mm/s */
 #define OVL_LOST_SPEED_OVL    130.0f   /* OVL丢线回搜速度 mm/s */
 #define OVL_LOST_CYCLES        100U    /* 丢线超时周期 (500ms) */
 #define OVL_EXTREME_BOOST_IRF  15.0f   /* IRF外轮增强 mm/s */
@@ -1760,9 +1760,9 @@ skip_center_catchup: ;
 /*--- 模块2: PD控制器 (correction = P + D) ---*/
 /* P增益曲线: kp_eff = f(|error_x10|) */
 #define OVL_KP_LE20_IRF         1.80f   /* IRF |e|≤20 P增益 (270基线) */
-#define OVL_KP_GE50_IRF         4.00f   /* IRF |e|≥50 P增益 (270基线) */
-#define OVL_KP_LE20_OVL         1.80f   /* OVL |e|≤20 P增益 */
-#define OVL_KP_GE50_OVL         3.8884f /* OVL |e|≥50 P增益 */
+#define OVL_KP_GE50_IRF         3.85f   /* IRF |e|≥50 P增益 (270基线) */
+#define OVL_KP_LE20_OVL         1.804f   /* OVL |e|≤20 P增益 */
+#define OVL_KP_GE50_OVL         3.888f /* OVL |e|≥50 P增益 */
 /* D增益曲线: kd_eff = f(|error_x10|) */
 #define OVL_KD_LE20_IRF         1.00f   /* IRF |e|≤20 D增益 */
 #define OVL_KD_GE50_IRF         0.95f   /* IRF |e|≥50 D增益 */
@@ -1789,7 +1789,7 @@ skip_center_catchup: ;
 /*--- 模块4: 机械补偿 ---*/
 #define OVL_TRIM_STATIC_IRF    11.35f    /* IRF静态trim mm/s */
 #define OVL_TRIM_STATIC_OVL    11.35f    /* OVL静态trim mm/s */
-#define OVL_TRIM_ENABLE_IRF     1       /* IRF自学习trim: 0=关闭 */
+#define OVL_TRIM_ENABLE_IRF     0       /* IRF自学习trim: 0=关闭 */
 #define OVL_TRIM_ENABLE_OVL     1       /* OVL自学习trim: 1=启用 */
 #define OVL_TRIM_ENABLE         1       /* 编译开关, 运行时由trim_enable控制 */
 #define OVL_TRIM_ALPHA_DEN     125      /* 学习率分母 → τ≈640ms    128*/
@@ -1800,31 +1800,31 @@ skip_center_catchup: ;
 /* 由show.c中的ovl_offline_show()处理, 参数在show.c */
 
 /*--- 模块7: 弯道陀螺仪辅助 (MPU6050 yaw rate主导弯道控制) ---*/
-#define OVL_CURVE_GYRO_ENABLE    0      /* 0=关闭 1=启用 (用户要求关闭验证纯PD) */
+#define OVL_CURVE_GYRO_ENABLE    0      /* 0=关闭 1=启用 */
 #define OVL_CURVE_GYRO_EN_IRF   1       /* IRF陀螺仪: 0=关闭 */
 #define OVL_CURVE_GYRO_EN_OVL   1       /* OVL陀螺仪: 0=关闭 */
 #define OVL_CURVE_ENTER_THRESH  30.0f   /* 进入弯道阈值 °/s */
-#define OVL_CURVE_EXIT_THRESH   25.0f   /* 退出弯道阈值 °/s */
+#define OVL_CURVE_EXIT_THRESH   21.0f   /* 退出弯道阈值 °/s */
 #define OVL_CURVE_ENTER_CYCLES   3U     /* 进入确认周期数 */
-#define OVL_CURVE_EXIT_CYCLES    4U     /* 退出确认周期数 */
-#define OVL_CURVE_PD_SCALE       0.30f  /* 弯道PD增益缩放 (保留微调) */
+#define OVL_CURVE_EXIT_CYCLES    6U     /* 退出确认周期数 */
+#define OVL_CURVE_PD_SCALE       0.50f  /* 弯道PD增益缩放 (保留微调) */
 /* 弯道查表: yaw_rate→左右轮速度 mm/s (起点=进入阈值) */
-#define OVL_CURVE_YAW35_L      215.0f   /* 35°/s 左轮 */
-#define OVL_CURVE_YAW35_R      165.0f   /* 35°/s 右轮 */
-#define OVL_CURVE_YAW45_L      205.0f   /* 45°/s 左轮 */
-#define OVL_CURVE_YAW45_R      145.0f   /* 45°/s 右轮 */
-#define OVL_CURVE_YAW60_L      195.0f   /* 60°/s 左轮 */
-#define OVL_CURVE_YAW60_R      125.0f   /* 60°/s 右轮 */
-#define OVL_CURVE_YAW80_L      185.0f   /* 80°/s 左轮 */
-#define OVL_CURVE_YAW80_R      105.0f   /* 80°/s 右轮 */
+#define OVL_CURVE_YAW35_L      216.0f   /* 35°/s 左轮 */
+#define OVL_CURVE_YAW35_R      148.0f   /* 35°/s 右轮 */
+#define OVL_CURVE_YAW45_L      206.0f   /* 45°/s 左轮 */
+#define OVL_CURVE_YAW45_R      128.0f   /* 45°/s 右轮 */
+#define OVL_CURVE_YAW60_L      196.0f   /* 60°/s 左轮 */
+#define OVL_CURVE_YAW60_R      120.0f   /* 60°/s 右轮 */
+#define OVL_CURVE_YAW80_L      186.0f   /* 80°/s 左轮 */
+#define OVL_CURVE_YAW80_R      110.0f   /* 80°/s 右轮 */
 
 /*--- 模块8: 圈数计数 (弯道退出次数→自动停车) ---*/
-#define OVL_LAP_ENABLE          1       /* 0=关闭 1=启用 */
+#define OVL_LAP_ENABLE          0       /* 0=关闭 1=启用 (暂时关闭自动停车) */
 /* OVL_LAP_CURVES 定义在 IR_Grayscale8.h */
 
 /*--- 模块6: 调试工具 ---*/
 #define OVL_WHITE_PAPER_TEST    0       /* 0=关闭 1=白纸测试 */
-#define OVL_WHITE_TEST_SPEED  270.0f    /* 白纸测试速度 mm/s */
+#define OVL_WHITE_TEST_SPEED  300.0f    /* 白纸测试速度 mm/s */
 
 /* 五点分段线性插值: 基速→直行前馈 mm/s (白底实测, 备用) */
 static float OvalV2_GetStraightTrim(float base_cmd)
@@ -1852,7 +1852,7 @@ static float OvalV2_GetStraightTrim(float base_cmd)
 #define OVAL_KD             0.3f    /* 回退至稳定基线 */
 #define OVAL_MAX_CORRECTION 80.0f   /* 最大纠偏 mm/s */
 
-#define OVAL_LOST_SPEED     70.0f   /* 丢线低速 mm/s */
+#define OVAL_LOST_SPEED     110.0f   /* 丢线低速 mm/s */
 #define OVAL_LOST_CYCLES    40U     /* 丢线200ms后停车 */
 #define OVAL_RAMP_UP        3.0f    /* 加速 mm/s/周期 */
 #define OVAL_RAMP_DOWN      6.0f    /* 减速 mm/s/周期 */
@@ -2071,6 +2071,7 @@ void Gray8_OvalTrack_V2(void)
     static uint16_t lost_cycles = 0U;
     static uint8_t  recovery_cnt = 0U;   /* 丢线恢复期倒计时 */
     static int16_t  last_valid_error = 0;  /* 丢线前最后有效误差 */
+    static int8_t   last_search_dir = 0;  /* +1=正误差方向, -1=负误差方向 */
     static uint8_t  v2_was_stopped = 1U;
     static uint32_t v2_call_cnt    = 0U;
     static uint8_t  evt_pending    = 0U;  /* 本周期有待记录的偏移事件 */
@@ -2159,7 +2160,9 @@ void Gray8_OvalTrack_V2(void)
         d_state_valid   = 0U;
         prev_sample_seq = 0U;
         lost_cycles     = 0U;
+        recovery_cnt    = 0U;
         last_valid_error = 0;
+        last_search_dir = 0;
         stat_sq_sum     = 0.0f;
         stat_samples    = 0U;
         stat_max_err    = 0.0f;
@@ -2283,12 +2286,25 @@ void Gray8_OvalTrack_V2(void)
             gray_curve_subzone = 0;
             return;
         }
-        /* 短时丢线: 沿最后有效误差方向回搜 */
-        error_x10 = (last_valid_error >= 0) ? 70 : -70;
+        /* 短时丢线: 沿最后有效偏离方向回搜 */
+        if (last_search_dir > 0) {
+            error_x10 = 70;
+        } else if (last_search_dir < 0) {
+            error_x10 = -70;
+        } else {
+            error_x10 = 70;  /* 从未获得非零方向时的安全默认 */
+        }
         d_state_valid = 0U;
     } else {
+        if (lost_cycles > 0U) recovery_cnt = 20U;  /* 恢复期: 禁用边缘增强20周期(100ms) */
         lost_cycles = 0U;
-        last_valid_error = error_x10;  /* 保存最后有效误差 */
+        /* 记录最近有效偏离方向 (error==0时不清零) */
+        if (error_x10 > 0) {
+            last_search_dir = 1;
+        } else if (error_x10 < 0) {
+            last_search_dir = -1;
+        }
+        last_valid_error = error_x10;
         if (oval_v2_timed_out != 0U) {
             oval_v2_timed_out = 0U;
             oval_v2_running   = 1U;  /* 恢复计时, 不复位 */
@@ -2554,15 +2570,31 @@ void Gray8_OvalTrack_V2(void)
         }
 
 #if OVL_LAP_ENABLE
-        /* 圈数计数: 弯道退出时+1, 达标后自动停车 */
-        if (curve_state == 0U && prev_curve_state != 0U) {
-            cooldown_cnt = 1400U;  /* 弯道退出冷却1400周期(7s)防重复计数 */
-            ovl_lap_curve_cnt++;
-            if (ovl_lap_curve_cnt >= OVL_LAP_CURVES) {
-                Flag_Stop = 1U;  /* 完成一圈, 触发停车 */
+        /* 圈数计数: 弯道退出时+1, 达标后启用启停线检测 */
+        {
+            static uint8_t  ovl_near_stop = 0U;   /* 已完成2弯, 等待启停线 */
+            static uint16_t ovl_stop_timeout = 0U; /* 启停线等待超时 */
+            if (curve_state == 0U && prev_curve_state != 0U) {
+                cooldown_cnt = 1400U;  /* 弯道退出冷却1400周期(7s)防重复计数 */
+                ovl_lap_curve_cnt++;
+                if (ovl_lap_curve_cnt >= OVL_LAP_CURVES) {
+                    ovl_near_stop = 1U;    /* 启用启停线检测 */
+                    ovl_stop_timeout = 0U;
+                }
+            }
+            prev_curve_state = curve_state;
+            /* 启停线检测: 垂直5cm黑线=多传感器同时触发 */
+            if (ovl_near_stop != 0U) {
+                ovl_stop_timeout++;
+                if (active_count >= 3U) {
+                    Flag_Stop = 1U;  /* 检测到启停线, 停车 */
+                    ovl_near_stop = 0U;
+                } else if (ovl_stop_timeout >= 600U) {
+                    Flag_Stop = 1U;  /* 3秒未找到启停线, 超时停车 */
+                    ovl_near_stop = 0U;
+                }
             }
         }
-        prev_curve_state = curve_state;
 #endif
 
         if (curve_state != 0U) {
@@ -2607,16 +2639,28 @@ void Gray8_OvalTrack_V2(void)
     if (left_target  < 0.0f) left_target  = 0.0f;
     if (right_target < 0.0f) right_target = 0.0f;
 
-    /* 极限单边外轮增强 (仅大误差弯道时启用, 防止直线摆动触发) */
+    /* 极限单边外轮增强 (仅大误差弯道时启用, 恢复期禁用防超调) */
+    if (recovery_cnt > 0U) recovery_cnt--;
     {
         int16_t abs_e = (error_x10 >= 0) ? error_x10 : -error_x10;
-        if (active_count == 1U && abs_e > 30) {
+        if (active_count == 1U && abs_e > 30 && recovery_cnt == 0U) {
             if (gray_line[7] != 0U) {
                 left_target += extreme_boost;
             } else if (gray_line[0] != 0U) {
                 right_target += extreme_boost;
             }
         }
+    }
+
+    /* 启停线检测: 4路压线 + 最少运行3秒后生效 */
+    {
+        static uint8_t stop_line_armed = 0U;
+        if (oval_v2_run_ms > 3000U) stop_line_armed = 1U;  /* 3秒后启用 */
+        if (stop_line_armed != 0U && active_count >= 4U && Flag_Stop == 0U) {
+            Flag_Stop = 1U;  /* 检测到启停线, 停车 */
+            stop_line_armed = 0U;
+        }
+        if (Flag_Stop != 0U) stop_line_armed = 0U;  /* 停车后重置 */
     }
 
     /* 离线诊断: 每周期更新最后error/correction/目标速度 */
